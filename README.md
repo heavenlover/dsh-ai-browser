@@ -2,7 +2,7 @@
 
 > 状态：**已实现（M0–M4 + 优化，v0.1）**。下方第 1–15 节是设计规划（总纲），实现进展 / 运行机制 / 测试 / 安装说明见第 16 节。
 > 目标读者：后续参与实现的开发者 / 模型。接口细节可以调整，但「设计原则」和「安全模型」两条红线不要动。
-> 测试：smoke 15、plugin-smoke 16、m1 33、m2 29、panel-smoke 17、m4 28、m5 19（共 157 项，全绿）。
+> 测试：smoke 15、plugin-smoke 16、m1 33、m2 29、panel-smoke 17、m4 28、m5 19、client-smoke 15（共 172 项，全绿）。
 
 ---
 
@@ -451,6 +451,7 @@ bun run tests/m2.ts                           # M2：策略/确认闸门/标注�
 bun run tests/panel-smoke.ts                  # M3：/ai-browser 路由（panel/frame/timeline/cmd/确认）
 bun run tests/m4.ts                           # M4：remember 决定/超时/折叠/waitUntil network/内核崩溃恢复
 bun run tests/m5.ts                           # M4+：eval 确认闸门/within 精确子树/contenteditable/状态头
+bun run tests/client-smoke.ts                 # 客户端模块：原生侧栏 tab（sidebarRightTabs）/ slots / guide / openSidebarTab
 bun run build:plugin                          # 重建插件产物（lib + client + daemon bundle）
 bun run packages/cli/src/main.ts open https://example.com    # 独立 CLI（aib）
 ```
@@ -486,7 +487,7 @@ ai-browser/
 │  └─ src/util/paths.ts     项目根定位（AIB_ROOT > 向上找 > DSH 数据目录）与 data/browsers 候选
 ├─ packages/cli/         src/main.ts          aib daemon/open/snap/act/tabs/pause/status/read/shot/eval
 ├─ packages/plugin/      src/index.ts         host：15 个 browser_* 工具、/browser 命令、提示段、内嵌技能、/ai-browser 路由
-│                        client/client.js     客户端面板（shell.overlay 浮层：实时画面/标签/时间线/暂停/确认）
+│                        client/client.js     客户端：原生右侧栏「AI 浏览器」标签（sidebarRightTabs + slots）/ guide 卡片 + shell.overlay 兜底浮层
 │                        lib/index.js          构建产物（自包含：含 client + protocol）
 │                        daemon/daemon.js     构建产物（node 目标、含 ws 的 daemon bundle）
 │                        cordis.patch.yml     dsh bundle patch
@@ -521,7 +522,10 @@ ai-browser/
 - **内核崩溃恢复（M4）**：`Kernel` 监听 `browser.on('disconnected')`（浏览器进程被杀/崩溃）→ 清空 `this.browser` 并回调 `SessionManager.onDisconnected`：清空会话表、`kernelRestarts++`、向订阅者推 `session.state {kernelRestarted:true, dropped:true}`。下一次工具调用 `ensure()` 自动重启内核（`launchServer`）、按 sessionId 重建 Context。`daemon.info` 暴露 `kernelAlive`、`kernelRestarts`、`sessions`。动作执行中崩溃会得到错误返回，重试即恢复。
 - **screencast（M3）**：`screencast.start/stop/frame` RPC；`Page.startScreencast`（jpeg q50 960×600）每帧 ack，帧缓存 + WS `page.screencast` 事件。
 - **面板路由（M3，host 侧）**：`GET /ai-browser/panel`（不传 sessionId 回退最近活跃会话）、`/frame`（JPEG，无帧自动开 screencast 并 204；相同 seq 204）、`/timeline`、`POST /cmd`（pause/resume/confirm/switchTab/closeTab/confirmSensitive/screencast）。
-- **客户端面板（M3）**：`client/client.js` 经 `window.__ModuleLoader__.load` 注册到 `shell.overlay` 浮层（实时画面/标签/时间线/暂停/确认卡片）。
+- **客户端（M3 + Better Sidebar 原生标签）**：`client/client.js` 经 `window.__ModuleLoader__.load` 注册。
+  - **原生右侧栏标签**（配合 DSH Better Sidebar / 官方右侧栏）：`ctx.inject(['sidebarRightTabs'], ...)` 调 `sidebarRightTabs.register({ id:'dsh-ai-browser', kind:'ai-browser', priority:'extension', keepMounted:true, patterns:['dsh-resource://ai-browser/**'], title, guide:[{id:'dsh-ai-browser',order:60,title,description,icon}] })`，并向插槽 `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title` 注册主体与标题（key 与 tab id 相同）。guide 卡片出现在右侧栏新标签页（`+`）里，标题芯片有状态点（绿=运行/黄=暂停/红=待确认）。`openSidebarTab(ctx)` 走 `ctx.get('sidebarRight').openTab('ai-browser')`。
+  - **兜底浮层**：`shell.overlay` 仍然保留（右下角「AI 浏览器」小窗，带「侧栏打开 ↗」按钮）。
+  - `dsh.client.inject` 声明了 `@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-sidebar-right`、`@deepseek-ai/dsh-client-modules`。
 - **DSH 打包与安装（M3）**：`bun run build:plugin` → `lib/index.js`（自包含 client+protocol）、`client/client.js`、`daemon/daemon.js`（node 目标、含 ws）；插件无运行时依赖；profile `file:` 依赖 + bundles + `cordis.patch.yml` 的 `root`。
 - **运行时无关**：daemon 的 WS 服务用 `node:http + ws`（node 24 与 bun 都能跑）；client 启动 daemon 时 bun 用 `bun run entry`、node/electron 用 `node entry`；`playwright()` 多候选路径加载。
 - **路径**：`paths.ts` 的 `findRoot()`：`AIB_ROOT` > 向上找 > `$DSH_HOME/ai-browser`；`browsersDir()`：`AIB_BROWSERS_PATH` > `root/.browsers` > `$DSH_HOME/ai-browser/browsers`；`AIB_HOME` 覆盖数据目录。
@@ -542,7 +546,7 @@ M4（`tests/m4.ts` 28/28）：`remember=allow` 后同规则自动放行、`remem
 ### 16.5 未做 / 已知限制（后续）
 
 - **真实 DSH 桌面端重启后的 UI 面板**未实测（插件已装进 profile 且随构建硬链接同步；DSH 进程自 22:36 一直在运行，需重启加载）。
-- 面板是 `shell.overlay` 浮层，不是 DSH 右侧栏原生 tab（右侧栏需 `sidebarRightTabs.register` + resource address 体系）。
+- 面板现在有原生右侧栏标签（见 16.8）；`shell.overlay` 浮层作为兜底保留。右侧栏原生标签在真实 DSH 里的渲染尚未实测（需重启 DSH）。
 - 截图不回传图片块（只落盘返回路径）；annotate 只标主 frame 的元素。
 - OOPIF / 跨域 iframe 未处理（只覆盖 same-origin）。
 - trace 只记写操作与 snapshot。
@@ -559,7 +563,7 @@ M4（`tests/m4.ts` 28/28）：`remember=allow` 后同规则自动放行、`remem
      config:
        root: <仓库路径>/ai-browser
    ```
-4. 重启 DSH 桌面端；会话里调 `browser_open({url})` 验证；右下角出现「AI 浏览器」浮层。
+4. 重启 DSH 桌面端；会话里调 `browser_open({url})` 验证；右侧栏（Better Sidebar）的新标签页（`+`）里出现「AI 浏览器」卡片，点开即为原生侧栏标签；右下角另有兜底浮层（带「侧栏打开 ↗」按钮）。
 5. 卸载：删 `cordis.patch.yml` 的 ai-browser 项、`package.json` 的依赖与 bundle、`pnpm install`，重启 DSH。
 
 ### 16.7 本轮优化（M4+）
@@ -569,3 +573,16 @@ M4（`tests/m4.ts` 28/28）：`remember=allow` 后同规则自动放行、`remem
 - `contenteditable` 支持：注入标记 + 快照显示内容（`value=...`）+ `fill` 用选区替换。
 - 状态头新增 **焦点元素**（`焦点 input "用户名"`）与 **加载态**（`加载中(interactive)`）。
 - `tests/m5.ts` 19/19（eval 闸门/拒绝不执行/remember allow·deny/within 精确子树/contenteditable fill/状态头焦点）；m2 的 eval 断言改为“第二连接批准”（29/29）；夹具新增 `/editable`。
+
+### 16.8 Better Sidebar 原生标签
+
+把 AI 浏览器做成 DSH 右侧栏（Better Sidebar / 官方右侧栏）的原生标签，而不是只有浮层：
+
+- `packages/plugin/client/client.js`：
+  - `ctx.inject(['sidebarRightTabs'], ...)` → `sidebarRightTabs.register({ id: 'dsh-ai-browser', kind: 'ai-browser', priority: 'extension', keepMounted: true, patterns: ['dsh-resource://ai-browser/**'], canOpen, title, guide: [{ id: 'dsh-ai-browser', order: 60, title, description, icon }] })`
+  - 插槽 `sidebar.right.pane.tab`（主体：实时画面/标签页/时间线/暂停/确认）与 `sidebar.right.pane.tab.title`（标题芯片，状态点：绿运行/黄暂停/红待确认），key = `dsh-ai-browser`。
+  - `openSidebarTab(ctx)`：`ctx.get('sidebarRight').openTab('ai-browser')`；浮层的「侧栏打开 ↗」按钮调用它（`window.__AIB_OPEN_SIDEBAR__`）。
+  - `shell.overlay` 兜底浮层保留。
+- `packages/plugin/package.json`：`dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-sidebar-right`、`@deepseek-ai/dsh-client-modules`。
+- `tests/client-smoke.ts`（15/15）：假 `__ModuleLoader__` 加载 `client.js`，验证 tab 类型/guide/两个 slot/page key/openSidebarTab/三个组件 render 不抛错。
+- 用户看到的位置：右侧栏新标签页（`+`）里的「AI 浏览器」卡片（Better Sidebar 的 guide 列表合并 `sidebarRightTabs.guide()` 的所有条目）；或浮层的「侧栏打开 ↗」。

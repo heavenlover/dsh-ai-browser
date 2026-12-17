@@ -1,13 +1,21 @@
 /**
- * dsh-ai-browser 客户端面板（DSH Web 客户端模块）。
+ * dsh-ai-browser 客户端（DSH Web 客户端模块）。
  *
- * 通过 window.__ModuleLoader__.load 注册；apply(ctx) 用 ctx.slots 往 "shell.overlay" 注册一个浮层面板：
- *  - 轮询 GET /ai-browser/panel?sessionId= 拿状态（tabs/paused/pendingConfirms/timeline）
- *  - 打开时轮询 GET /ai-browser/frame?sessionId=&tab= 显示实时画面
- *  - 按钮：暂停/恢复、切换标签、批准/拒绝待确认、关闭会话
- *  - POST /ai-browser/cmd 发控制指令
- * HTTP 用页面同源（document.baseURI），与 dsh-better-sidebar 的约定一致。
- * 为了减少依赖只用 React.createElement（不经 jsx 变换），样式全部内联，无 CSS 文件。
+ * 通过 window.__ModuleLoader__.load 注册；主要做两件事：
+ *
+ * 1) 原生右侧栏标签「AI 浏览器」（配合 DSH Better Sidebar / 官方右侧栏）
+ *    - ctx.inject(['sidebarRightTabs'], ...) 注册一个 tab 类型：
+ *      id = 'dsh-ai-browser'，kind = 'ai-browser'，priority 'extension'，keepMounted:true，
+ *      guide 卡片（新标签页的「AI 浏览器」入口）。
+ *    - 往插槽 sidebar.right.pane.tab 注册主体（key 与 tab id 相同），
+ *      sidebar.right.pane.tab.title 注册标题（标签芯片）。
+ *    - 提供 openSidebarTab(ctx)：ctx.get('sidebarRight').openTab('ai-browser')。
+ *
+ * 2) 兜底浮层（shell.overlay）：当右侧栏不可用（无 sidebarRightTabs 服务）时也能看到/控制浏览器。
+ *    右下角小窗：状态点、实时画面、标签页、时间线、暂停/恢复、确认卡片。
+ *
+ * HTTP 用页面同源（document.baseURI）轮询：/ai-browser/panel、/ai-browser/frame、/ai-browser/cmd。
+ * 只用 React.createElement（不经 jsx 变换），样式内联，无 CSS 文件。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-ai-browser',
@@ -15,93 +23,97 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'dsh-ai-browser'
+    const TAB_ID = 'dsh-ai-browser'
+    const TAB_KIND = 'ai-browser'
     const name = NS
     const inject = ['slots']
 
     const POLL_MS = 1200
+    const FRAME_MS = 700
 
+    // ---- HTTP helpers (同源：document.baseURI) ----
     function httpBase() {
       const b = typeof document !== 'undefined' ? document.baseURI : ''
       return typeof b === 'string' && b ? b : ''
     }
-
     async function getJson(path) {
-      const url = new URL(path, httpBase()).toString()
-      const r = await fetch(url, { cache: 'no-store' })
+      const r = await fetch(new URL(path, httpBase()).toString(), { cache: 'no-store' })
       if (!r.ok) throw new Error('HTTP ' + r.status)
       return r.json()
     }
-
     async function postJson(path, body) {
-      const url = new URL(path, httpBase()).toString()
-      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
+      const r = await fetch(new URL(path, httpBase()).toString(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
       if (!r.ok) throw new Error('HTTP ' + r.status)
       return r.json()
     }
-
     function frameUrl(sessionId, tab, seq) {
-      const q = new URLSearchParams({ sessionId })
+      const q = new URLSearchParams()
+      if (sessionId) q.set('sessionId', sessionId)
       if (tab) q.set('tab', tab)
       if (seq) q.set('seq', String(seq))
       return new URL(`/ai-browser/frame?${q.toString()}`, httpBase()).toString()
     }
 
+    // ---- shared styles ----
+    const C = {
+      text: '#e6e8ef', dim: '#9ca3af', faint: '#6b7280', bg: '#12141a', bg2: '#1a1d25', line: '#2a2f3a',
+    }
     const S = {
-      wrap: { position: 'fixed', right: 16, bottom: 16, width: 380, zIndex: 2147483000, background: '#12141a', color: '#e6e8ef', border: '1px solid #2a2f3a', borderRadius: 10, boxShadow: '0 10px 30px rgba(0,0,0,.45)', font: '12px/1.45 system-ui,sans-serif', overflow: 'hidden' },
-      head: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: '#1a1d25', borderBottom: '1px solid #2a2f3a', cursor: 'pointer', userSelect: 'none' },
-      dot: (on) => ({ width: 8, height: 8, borderRadius: 4, background: on ? '#3ddc84' : '#6b7280', flex: 'none' }),
+      wrap: { position: 'fixed', right: 16, bottom: 16, width: 380, zIndex: 2147483000, background: C.bg, color: C.text, border: '1px solid ' + C.line, borderRadius: 10, boxShadow: '0 10px 30px rgba(0,0,0,.45)', font: '12px/1.45 system-ui,sans-serif', overflow: 'hidden' },
+      head: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: C.bg2, borderBottom: '1px solid ' + C.line, cursor: 'pointer', userSelect: 'none' },
+      dot: (on) => ({ width: 8, height: 8, borderRadius: 4, background: on ? '#3ddc84' : C.faint, flex: 'none' }),
       title: { fontWeight: 600, flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
       body: { padding: '8px 10px', maxHeight: 420, overflow: 'auto' },
+      bodyTall: { padding: '8px 10px', overflow: 'auto', flex: 1, minHeight: 0 },
       row: { display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0' },
-      btn: (danger) => ({ padding: '3px 8px', borderRadius: 6, border: '1px solid ' + (danger ? '#7f1d1d' : '#2a2f3a'), background: danger ? '#3b1212' : '#1e2330', color: '#e6e8ef', cursor: 'pointer', fontSize: 12 }),
-      tab: (active) => ({ padding: '2px 6px', borderRadius: 4, background: active ? '#2b3a55' : 'transparent', color: active ? '#cfe3ff' : '#9ca3af', cursor: 'pointer', border: 'none', fontSize: 12, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+      btn: (danger) => ({ padding: '3px 8px', borderRadius: 6, border: '1px solid ' + (danger ? '#7f1d1d' : C.line), background: danger ? '#3b1212' : '#1e2330', color: C.text, cursor: 'pointer', fontSize: 12 }),
+      tab: (active) => ({ padding: '2px 6px', borderRadius: 4, background: active ? '#2b3a55' : 'transparent', color: active ? '#cfe3ff' : C.dim, cursor: 'pointer', border: 'none', fontSize: 12, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
       frame: { width: '100%', height: 'auto', background: '#000', borderRadius: 6, display: 'block', margin: '6px 0' },
-      line: (kind) => ({ color: kind === 'action' ? '#9ecbff' : kind === 'dialog' || kind === 'exception' || kind === 'console' ? '#fca5a5' : kind === 'download' ? '#fcd34d' : '#9ca3af' }),
+      line: (kind) => ({ color: kind === 'action' ? '#9ecbff' : (kind === 'dialog' || kind === 'exception' || kind === 'console') ? '#fca5a5' : kind === 'download' ? '#fcd34d' : C.dim }),
       confirm: { border: '1px solid #7f1d1d', background: '#1f1111', padding: '6px 8px', borderRadius: 6, margin: '6px 0' },
+      empty: { color: C.dim, padding: '12px 4px' },
+      err: { color: '#fca5a5', margin: '4px 0' },
     }
 
-    /** 浮层面板：自己记展开/收起，定时轮询状态与帧。 */
-    function Panel() {
-      const [open, setOpen] = React.useState(true)
+    // ---- 数据 hook：轮询 /ai-browser/panel（可带固定 sessionId），并轮询帧 ----
+    function useBrowserState(opts) {
+      // opts: { sessionId?: string, visible?: boolean }
+      const fixedSid = opts && opts.sessionId
+      const visible = !opts || opts.visible !== false
       const [state, setState] = React.useState(null)
       const [error, setError] = React.useState('')
       const [frame, setFrame] = React.useState(null)
-      const [frameBust, setFrameBust] = React.useState(0)
       const seqRef = React.useRef(0)
-      const sessionRef = React.useRef('')
-
-      // 当前会话：从 location.hash / 任何 global 里拿不到时，默认 'default'（面板按钮/命令会带 sessionId）
-      // DSH 的 overlay 插槽没有 sessionId 注入；我们用「最近活跃会话」：轮询 panel 时用 ?all=1 的服务端聚合。
-      const sessionId = sessionRef.current || ''
+      const sessionRef = React.useRef(fixedSid || '')
+      const sid = fixedSid || sessionRef.current || ''
 
       React.useEffect(() => {
+        if (!visible) return
         let stop = false
         const tick = async () => {
           try {
-            const q = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
+            const q = sid ? `?sessionId=${encodeURIComponent(sid)}` : ''
             const st = await getJson(`/ai-browser/panel${q}`)
             if (stop) return
             setState(st)
             setError('')
-            if (!sessionRef.current && st && st.sessionId) sessionRef.current = st.sessionId
+            if (!fixedSid && !sessionRef.current && st && st.sessionId) sessionRef.current = st.sessionId
           } catch (e) {
-            if (!stop) setError(String(e && e.message || e))
+            if (!stop) setError(String((e && e.message) || e))
           }
         }
         tick()
         const t = setInterval(tick, POLL_MS)
         return () => { stop = true; clearInterval(t) }
-      }, [sessionId])
+      }, [visible, sid])
 
-      // 帧轮询：只在展开且有活动标签时
       React.useEffect(() => {
-        if (!open || !state || !state.exists) return
+        if (!visible || !state || !state.exists) return
         let stop = false
         const tab = state.activeTab
         const tick = async () => {
           try {
-            const url = frameUrl(state.sessionId || sessionId, tab, seqRef.current)
-            const r = await fetch(url, { cache: 'no-store' })
+            const r = await fetch(frameUrl(state.sessionId || sid, tab, seqRef.current), { cache: 'no-store' })
             if (stop) return
             if (r.status === 200) {
               const seq = Number(r.headers.get('x-aib-seq') || 0)
@@ -115,45 +127,44 @@ window.__ModuleLoader__.load({
           } catch { /* ignore */ }
         }
         tick()
-        const t = setInterval(tick, 700)
+        const t = setInterval(tick, FRAME_MS)
         return () => { stop = true; clearInterval(t) }
-      }, [open, state && state.exists, state && state.activeTab, state && state.sessionId])
+      }, [visible, state && state.exists, state && state.activeTab, state && state.sessionId, sid])
 
       React.useEffect(() => () => { if (frame) URL.revokeObjectURL(frame) }, [frame])
 
-      const sid = (state && state.sessionId) || sessionId
       const cmd = async (action, extra) => {
-        try { await postJson('/ai-browser/cmd', { sessionId: sid, action, ...(extra || {}) }) } catch (e) { setError(String(e && e.message || e)) }
+        const target = (state && state.sessionId) || sid
+        try { await postJson('/ai-browser/cmd', { sessionId: target, action, ...(extra || {}) }) } catch (e) { setError(String((e && e.message) || e)) }
       }
+      return { state, error, frame, cmd }
+    }
 
-      if (!open) {
-        return h('div', { style: { ...S.wrap, width: 'auto' } },
-          h('div', { style: { ...S.head, borderRadius: 10 }, onClick: () => setOpen(true) },
-            h('span', { style: S.dot(state && state.exists && !state.paused) }),
-            h('span', { style: S.title }, 'AI 浏览器'),
-            h('span', { style: { color: '#6b7280' } }, state && state.exists ? (state.paused ? '已暂停' : '▲') : '未启动')))
-      }
-
-      const exists = state && state.exists
+    // ---- 面板主体（浮层与侧栏共用）----
+    function BrowserBody(props) {
+      // props: { sessionId?: string, visible?: boolean, tall?: boolean, header?: boolean }
+      const { state, error, frame, cmd } = useBrowserState({ sessionId: props.sessionId, visible: props.visible })
+      const exists = !!(state && state.exists)
+      const paused = !!(state && state.paused)
       const tabs = (state && state.tabs) || []
       const confirms = (state && state.pendingConfirms) || []
       const timeline = (state && state.timeline) || []
-
-      return h('div', { style: S.wrap },
-        h('div', { style: S.head, onClick: () => setOpen(false) },
-          h('span', { style: S.dot(exists && !state.paused) }),
-          h('span', { style: S.title }, 'AI 浏览器' + (exists ? ` · ${tabs.length} 标签` : '')),
-          h('span', { style: { color: '#6b7280' } }, error ? '⚠' : '▼')),
-        h('div', { style: S.body },
-          error ? h('div', { style: { color: '#fca5a5', margin: '4px 0' } }, error) : null,
-          !exists ? h('div', { style: { color: '#9ca3af' } }, '该会话还没有浏览器上下文（调用 browser_open 后出现）') : null,
+      return h('div', { style: props.tall ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : null },
+        props.header !== false ? h('div', { style: S.row },
+          h('span', { style: S.dot(exists && !paused) }),
+          h('span', { style: { fontWeight: 600 } }, 'AI 浏览器'),
+          h('span', { style: { color: S.empty.color, flex: 1 } }),
+          exists ? h('span', { style: { color: C.dim } }, `调用 ${state.toolCalls}`) : null) : null,
+        h('div', { style: props.tall ? S.bodyTall : S.body },
+          error ? h('div', { style: S.err }, error) : null,
+          !exists ? h('div', { style: S.empty }, '该会话还没有浏览器上下文（调用 browser_open 后出现）') : null,
           exists ? h('div', { style: S.row },
-            h('button', { style: S.btn(false), onClick: () => cmd(state.paused ? 'resume' : 'pause') }, state.paused ? '▶ 恢复' : '⏸ 暂停'),
+            h('button', { style: S.btn(false), onClick: () => cmd(paused ? 'resume' : 'pause') }, paused ? '▶ 恢复' : '⏸ 暂停'),
             h('span', { style: { flex: 1 } }),
-            h('span', { style: { color: '#9ca3af' } }, `调用 ${state.toolCalls}`)) : null,
+            h('span', { style: { color: C.dim } }, paused ? '已暂停（Agent 动作被拒）' : '')) : null,
           exists && tabs.length ? h('div', { style: { ...S.row, flexWrap: 'wrap' } },
             ...tabs.map((t) => h('button', { key: t.id, style: S.tab(t.active), title: t.url, onClick: () => cmd('switchTab', { tab: t.id }) }, `${t.id} ${t.title || t.url || ''}`))) : null,
-          frame ? h('img', { src: frame, style: S.frame, alt: 'browser' }) : (exists ? h('div', { style: { color: '#6b7280', margin: '6px 0' } }, '（等待画面…）') : null),
+          frame ? h('img', { src: frame, style: S.frame, alt: 'browser' }) : (exists ? h('div', { style: S.empty }, '（等待画面…）') : null),
           ...confirms.map((c) => h('div', { key: c.requestId, style: S.confirm },
             h('div', null, '⚠ 需要确认：' + c.summary),
             h('div', { style: { ...S.row, marginTop: 4 } },
@@ -164,19 +175,145 @@ window.__ModuleLoader__.load({
               `#${e.seq} ${e.text}`))) : null))
     }
 
+    // ---- 1) 原生右侧栏标签：主体 / 标题 / tab 类型注册 ----
+    function SidebarBody(slotProps) {
+      // slot 注入：{ sessionId, useTabInfo? }
+      const sessionId = slotProps && slotProps.sessionId
+      let visible = true
+      try { const info = slotProps && slotProps.useTabInfo && slotProps.useTabInfo(); if (info && info.tab && info.tab.visible === false) visible = false } catch { /* ignore */ }
+      return h('div', { style: { height: '100%', display: 'flex', flexDirection: 'column', background: C.bg, color: C.text, font: '12px/1.45 system-ui,sans-serif', overflow: 'hidden' } },
+        h(BrowserBody, { sessionId: sessionId || undefined, visible, tall: true, header: true }))
+    }
+
+    function SidebarTitle(slotProps) {
+      const { state } = useBrowserState({ sessionId: (slotProps && slotProps.sessionId) || undefined, visible: false })
+      // 标题芯片：状态点 + 「AI 浏览器」。visible:false 不轮询帧，但 panel 轮询仍在（便宜）
+      let dot = C.faint
+      try { if (state && state.exists) dot = state.paused ? '#fbbf24' : (state.pendingConfirms && state.pendingConfirms.length ? '#ff2d55' : '#3ddc84') } catch { /* ignore */ }
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+        h('span', { style: { width: 7, height: 7, borderRadius: 4, background: dot, display: 'inline-block' } }),
+        'AI 浏览器')
+    }
+
+    /** SVG 图标（guide 卡片）。 */
+    function BrowserIcon(props) {
+      const s = (props && props.size) || 16
+      return h('svg', { width: s, height: s, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
+        h('rect', { x: 2.5, y: 4.5, width: 19, height: 15, rx: 2.5 }),
+        h('circle', { cx: 7, cy: 9, r: 1.2, fill: 'currentColor', stroke: 'none' }),
+        h('path', { d: 'M6 16c1.6-2.4 4-3.4 6-3.4s4.4 1 6 3.4' }))
+    }
+
+    /** 注册原生右侧栏标签；返回 disposer（或 undefined 表示该部署没有 sidebarRightTabs 服务）。 */
+    function registerSidebarTab(ctx) {
+      if (typeof ctx.inject !== 'function' && typeof ctx.get !== 'function') return undefined
+      let disposed = false
+      const disposers = []
+      const disposeAll = () => {
+        for (const d of disposers.reverse()) { try { if (typeof d === 'function') d() } catch { /* ignore */ } }
+        disposers.length = 0
+      }
+      let seat
+      try {
+        seat = ctx.inject(['sidebarRightTabs'], (injected) => {
+          const tabs = injected.get ? injected.get('sidebarRightTabs') : undefined
+          if (!tabs || typeof tabs.register !== 'function') return
+          try {
+            disposers.push(tabs.register({
+              id: TAB_ID,
+              kind: TAB_KIND,
+              priority: 'extension',
+              keepMounted: true,
+              patterns: ['dsh-resource://ai-browser/**'],
+              canOpen: (address) => typeof address === 'string' && address.startsWith('dsh-resource://ai-browser/'),
+              title: () => 'AI 浏览器',
+              guide: [{ id: TAB_ID, order: 60, title: () => 'AI 浏览器', description: () => 'Agent 的浏览器：实时画面、标签页、时间线、暂停与确认', icon: (p) => BrowserIcon({ size: (p && p.size) || 16 }) }],
+            }))
+          } catch (e) {
+            if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] sidebarRightTabs.register failed', e)
+          }
+          try {
+            disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+              name: 'sidebar.right.pane.tab', key: TAB_ID, inject: (sessionId) => ({ sessionId }),
+            }, SidebarBody)))
+            disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+              name: 'sidebar.right.pane.tab.title', key: TAB_ID, inject: (sessionId) => ({ sessionId }),
+            }, SidebarTitle)))
+          } catch (e) {
+            if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] sidebar slots registration failed', e)
+          }
+          return () => { disposeAll() }
+        })
+      } catch (e) {
+        if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] ctx.inject failed', e)
+      }
+      return () => { disposed = true; try { seat && seat.dispose && seat.dispose() } catch { /* ignore */ } disposeAll() }
+    }
+
+    /** 打开原生侧栏「AI 浏览器」标签（暴露给外部/命令）。 */
+    function openSidebarTab(ctx, sessionId) {
+      try {
+        const right = ctx.get('sidebarRight')
+        if (!right) return false
+        if (typeof right.openTab === 'function') { right.openTab(TAB_KIND, {}); return true }
+        if (typeof right.openResource === 'function') { right.openResource('dsh-resource://ai-browser/home'); return true }
+      } catch { /* ignore */ }
+      return false
+    }
+
+    // ---- 2) 兜底浮层（无侧栏服务时）----
+    function OverlayPanel() {
+      const [open, setOpen] = React.useState(true)
+      const { state, error, frame, cmd } = useBrowserState({ visible: open })
+      const exists = !!(state && state.exists)
+      const tabs = (state && state.tabs) || []
+      const confirms = (state && state.pendingConfirms) || []
+      const timeline = (state && state.timeline) || []
+      if (!open) {
+        return h('div', { style: { ...S.wrap, width: 'auto' } },
+          h('div', { style: { ...S.head, borderRadius: 10 }, onClick: () => setOpen(true) },
+            h('span', { style: S.dot(exists && !state.paused) }),
+            h('span', { style: S.title }, 'AI 浏览器'),
+            h('span', { style: { color: C.faint } }, exists ? (state.paused ? '已暂停' : '▲') : '未启动')))
+      }
+      return h('div', { style: S.wrap },
+        h('div', { style: S.head, onClick: () => setOpen(false) },
+          h('span', { style: S.dot(exists && !state.paused) }),
+          h('span', { style: S.title }, 'AI 浏览器' + (exists ? ` · ${tabs.length} 标签` : '')),
+          h('span', { style: { color: C.faint } }, error ? '⚠' : '▼')),
+        h('div', { style: S.body },
+          h(BrowserBody, { visible: open, header: false }),
+          h('div', { style: { ...S.row, marginTop: 6, borderTop: '1px solid ' + C.line, paddingTop: 6 } },
+            h('button', { style: S.btn(false), title: '在右侧栏打开', onClick: () => {
+              try { if (window.__AIB_OPEN_SIDEBAR__) window.__AIB_OPEN_SIDEBAR__(); setOpen(false) } catch { /* ignore */ }
+            } }, '侧栏打开 ↗'))))
+    }
+
     function apply(ctx) {
+      let hasSidebar = false
+      try {
+        const d = registerSidebarTab(ctx)
+        hasSidebar = !!d
+        ctx.effect && ctx.effect(() => () => { if (d) d() }, 'ai-browser: sidebar tab')
+      } catch (e) { if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] sidebar registration failed', e) }
+
+      // 暴露给浮层的“侧栏打开”按钮
+      try {
+        window.__AIB_OPEN_SIDEBAR__ = () => openSidebarTab(ctx)
+      } catch { /* ignore */ }
+
+      // 浮层始终注册（右下角）；有侧栏时仍然保留，方便随时看状态/暂停
       try {
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: NS + '-panel',
           order: 30,
-        }, Panel))
+        }, OverlayPanel))
       } catch (e) {
-        // 插槽不可用时静默（host 路由仍可用）
         if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] overlay 注册失败', e)
       }
     }
 
-    return { name, inject, apply }
+    return { name, inject, apply, openSidebarTab, TAB_ID, TAB_KIND }
   },
 })
