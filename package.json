@@ -1,0 +1,32 @@
+{
+  "name": "dsh-ai-browser-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "daemon": "bun run packages/daemon/src/main.ts",
+    "aib": "bun run packages/cli/src/main.ts",
+    "smoke": "bun run tests/smoke.ts",
+    "smoke:plugin": "bun run tests/plugin-smoke.ts",
+    "test:m1": "bun run tests/m1.ts",
+    "test:m2": "bun run tests/m2.ts",
+    "test:panel": "bun run tests/panel-smoke.ts",
+    "test": "bun run tests/smoke.ts && bun run tests/plugin-smoke.ts && bun run tests/m1.ts && bun run tests/m2.ts && bun run tests/panel-smoke.ts && bun run tests/m4.ts && bun run tests/m5.ts",
+    "build:daemon": "bun build packages/daemon/src/main.ts --target=node --outfile=packages/daemon/dist/daemon.js",
+    "build:plugin": "bun build packages/plugin/src/index.ts --target=node --format=esm --outfile=packages/plugin/lib/index.js && bun build packages/daemon/src/main.ts --target=node --outfile=packages/plugin/daemon/daemon.js",
+    "install-kernel": "PLAYWRIGHT_BROWSERS_PATH=$PWD/.browsers ./node_modules/.bin/playwright-core install chromium-headless-shell",
+    "test:m4": "bun run tests/m4.ts",
+    "test:m5": "bun run tests/m5.ts"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  },
+  "devDependencies": {
+    "@dsh-ai-browser/client": "workspace:*",
+    "@types/bun": "^1.4.5",
+    "dsh-ai-browser": "workspace:*",
+    "ws": "^8.23.3"
+  }
+}

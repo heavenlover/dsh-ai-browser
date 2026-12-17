@@ -1,0 +1,4 @@
+* text=auto eol=lf
+packages/plugin/lib/index.js linguist-generated=true
+packages/plugin/daemon/daemon.js linguist-generated=true
+bun.lock linguist-generated=true

@@ -1,0 +1,618 @@
+/**
+ * 会话管理：每个 DSH 会话一个 BrowserContext（Cookie/存储隔离），里面多个标签页。
+ *
+ * 一个 Session 持有：
+ *  - PwContext（隔离）
+ *  - Tab 列表：每个 Tab = PwPage + 页面级 CDP session + 当前快照状态
+ *  - 暂停标志、工具调用计数、创建/最后使用时间
+ */
+import { BrowserError, ErrorCodes, type ActDiff, type ActStep, type Detail, type OpenParams, type OpenResult, type SessionInfo, type StepResult, type TabId, type TabInfo } from '@dsh-ai-browser/protocol'
+import type { Kernel, PwCdp, PwContext, PwPage } from './kernel/kernel.ts'
+import { buildModel, buildStatusLine, collectPageModel, takeSnapshot, takeSnapshotWithElements, toProtocolSnapshot, type ModelElement, type SnapshotState } from './model/snapshot.ts'
+import { performStep } from './act/steps.ts'
+import { attachTabEvents, createJournal, createNetState, formatNet, setBlockPattern, type Journal, type NetState } from './journal.ts'
+import { createScreencast, installScreencast, type ScreencastState } from './screencast.ts'
+import { assertUrlAllowed, checkSensitive, defaultPolicy, type ConfirmableAction, type PolicyConfig } from './policy.ts'
+import { randomBytes } from 'node:crypto'
+
+export interface Tab {
+  id: TabId
+  page: PwPage
+  cdp: PwCdp
+  snapshot?: SnapshotState
+  /** 上次观察时的页面模型（用于 diff）。 */
+  lastElements?: ModelElement[]
+  lastUrl?: string
+  lastTitle?: string
+  /** 累计作用：窗口/对话框事件缓冲，供 diff 使用。 */
+  pendingDialog?: { type: string; message: string; accepted: boolean }
+  pendingDownload?: { suggestedFilename: string; path: string }
+  /** 事件日志（导航/弹窗/下载/报错/网络摘要） */
+  journal: Journal
+  net: NetState
+  /** 实时画面（按需开启） */
+  screencast: ScreencastState
+  screencastCtl: { acquire: () => Promise<void>; release: () => Promise<void> }
+}
+
+export interface PendingConfirm {
+  requestId: string
+  stepIndex: number
+  step: ActStep
+  summary: string
+  rule: string
+  createdAt: number
+  resolve: (approved: boolean) => void
+}
+
+export interface Session {
+  sessionId: string
+  context: PwContext
+  tabs: Tab[]
+  activeTab?: Tab
+  paused: boolean
+  createdAt: number
+  lastUsedAt: number
+  toolCalls: number
+  tabCounter: number
+  policy: PolicyConfig
+  /** 待用户确认的动作（browser_confirm / 面板 / /browser confirm 回应）。 */
+  pendingConfirms: Map<string, PendingConfirm>
+}
+
+export class SessionManager {
+  private sessions = new Map<string, Session>()
+  private kernel: Kernel
+  private pushEvent?: (ev: any) => void
+
+  /** 内核重启次数（浏览器被杀的恢复计数，给 daemon.info 展示）。 */
+  kernelRestarts = 0
+
+  constructor(kernel: Kernel, events?: (ev: any) => void) {
+    this.kernel = kernel
+    this.pushEvent = events
+    // 浏览器进程意外退出（被杀/崩溃）：所有 Context 都随进程消失 → 清空会话表，下次工具调用按 sessionId 自动重建
+    kernel.onDisconnected = () => {
+      this.kernelRestarts++
+      const ids = [...this.sessions.keys()]
+      this.sessions.clear()
+      for (const id of ids) this.pushEvent?.({ event: 'session.state', params: { sessionId: id, paused: false, kernelRestarted: true, dropped: true } })
+    }
+  }
+
+  list(): SessionInfo[] {
+    return [...this.sessions.values()].map((s) => this.info(s))
+  }
+
+  info(s: Session): SessionInfo {
+    return {
+      sessionId: s.sessionId,
+      tabs: s.tabs.map((t) => ({ id: t.id, url: t.page.url(), title: this.titleOf(t), active: t === s.activeTab })),
+      activeTab: s.activeTab?.id,
+      paused: s.paused,
+      createdAt: s.createdAt,
+      lastUsedAt: s.lastUsedAt,
+      toolCalls: s.toolCalls,
+    }
+  }
+
+  get(sessionId: string): Session | undefined {
+    return this.sessions.get(sessionId)
+  }
+
+  /** 取或建会话。 */
+  async ensure(sessionId: string): Promise<Session> {
+    const existing = this.sessions.get(sessionId)
+    if (existing) {
+      existing.lastUsedAt = Date.now()
+      return existing
+    }
+    await this.kernel.ensure()
+    const context = await this.kernel.newContext()
+    const s: Session = {
+      sessionId,
+      context,
+      tabs: [],
+      paused: false,
+      createdAt: Date.now(),
+      lastUsedAt: Date.now(),
+      toolCalls: 0,
+      tabCounter: 0,
+      policy: defaultPolicy(),
+      pendingConfirms: new Map(),
+    }
+    this.sessions.set(sessionId, s)
+    return s
+  }
+
+  async close(sessionId: string): Promise<boolean> {
+    const s = this.sessions.get(sessionId)
+    if (!s) return false
+    this.sessions.delete(sessionId)
+    try {
+      await s.context.close()
+    } catch {
+      /* ignore */
+    }
+    return true
+  }
+
+  private titleOf(t: Tab): string {
+    try {
+      return (t.page as any)._lastTitle ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** 新建标签页并绑定 CDP。 */
+  async newTab(s: Session, url?: string): Promise<Tab> {
+    const page = await this.kernel.newPage(s.context)
+    const cdp = await this.kernel.cdp(page)
+    await cdp.send('Page.enable')
+    await cdp.send('Runtime.enable')
+    await cdp.send('DOM.enable' as any)
+    const id: TabId = `t${++s.tabCounter}`
+    const sc = createScreencast()
+    const tab: Tab = {
+      id, page, cdp, journal: createJournal(), net: createNetState(),
+      screencast: sc,
+      screencastCtl: { acquire: async () => {}, release: async () => {} },
+    }
+    tab.screencastCtl = installScreencast(sc, cdp, (frame) => {
+      this.pushEvent?.({ event: 'page.screencast', params: { sessionId: s.sessionId, tab: tab.id, data: frame.data, mime: frame.mime, ts: frame.ts, seq: frame.seq, width: frame.width, height: frame.height } })
+    })
+    attachTabEvents({ ...tab, onNavigate: () => { tab.snapshot = undefined } } as any, cdp)
+    // 网络观测：主 frame 与其 child frames 都需要 Network 域（Network.enable 作用于整个页面目标的会话）
+    try {
+      await cdp.send('Network.enable' as any, { maxTotalBufferSize: 8_000_000, maxResourceBufferSize: 4_000_000 } as any)
+    } catch { /* ignore */ }
+    void setBlockPattern(cdp, tab.net, 'clear')
+    page.on('dialog', (d) => {
+      // 自动接受并记录，不阻塞模型。
+      tab.pendingDialog = { type: d.type(), message: d.message(), accepted: true }
+      tab.journal.push('dialog', `${d.type()}: ${d.message().slice(0, 120)}`)
+      void d.accept().catch(() => {})
+    })
+    page.on('download', (d) => {
+      void (async () => {
+        try {
+          const p = await d.path()
+          tab.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: String(p) }
+          tab.journal.push('download', `${d.suggestedFilename()} → ${p}`)
+        } catch {
+          /* ignore */
+        }
+      })()
+    })
+    page.on('framenavigated', () => {
+      tab.snapshot = undefined
+    })
+    s.tabs.push(tab)
+    s.activeTab = tab
+    if (url) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {})
+    return tab
+  }
+
+  active(s: Session): Tab {
+    if (!s.activeTab) throw new BrowserError(ErrorCodes.NOT_FOUND, '该会话还没有打开的标签页；先调用 browser_open')
+    return s.activeTab
+  }
+
+  tab(s: Session, id?: TabId): Tab {
+    if (!id) return this.active(s)
+    const t = s.tabs.find((x) => x.id === id)
+    if (!t) throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到标签页 ${id}`)
+    return t
+  }
+
+  /** 打开 URL 或切换标签。 */
+  async open(p: OpenParams): Promise<OpenResult> {
+    const s = await this.ensure(p.sessionId)
+    assertHttpUrl(p.url)
+    assertUrlAllowed(p.url, s.policy)
+    let tab: Tab
+    if (p.newTab) {
+      tab = await this.newTab(s)
+    } else if (s.activeTab && s.activeTab.page.url() === 'about:blank' && s.tabs.length === 1) {
+      tab = s.activeTab
+    } else if (!s.activeTab) {
+      tab = await this.newTab(s)
+    } else {
+      tab = s.activeTab
+    }
+    await tab.page.goto(p.url, {
+      waitUntil: p.waitUntil === 'domcontentloaded' ? 'domcontentloaded' : 'load',
+      timeout: p.timeoutMs ?? 45000,
+    })
+    if (p.waitUntil === 'network') {
+      await this.settle(tab, 'dom')
+      await this.waitNetworkIdle(tab, 500, Math.min(15000, (p.timeoutMs ?? 45000) - 1000))
+    } else {
+      await this.settle(tab, 'dom')
+    }
+    const snap = await this.observe(s, tab, 'outline', undefined, 3000)
+    s.toolCalls++
+    return {
+      tab: tab.id,
+      sid: snap.sid,
+      url: snap.url,
+      title: snap.title,
+      status: snap.status,
+      text: snap.text,
+      truncated: snap.truncated,
+      bytes: snap.bytes,
+      elementCount: snap.elementCount,
+      folded: snap.folded,
+    }
+  }
+
+  /** 采集快照并记住为当前。 */
+  async observe(s: Session, tab: Tab, detail: Detail = 'outline', within?: string, budget?: number, cursor?: string): Promise<SnapshotState> {
+    const { snap, elements } = await takeSnapshotWithElements({ page: tab.page, cdp: tab.cdp, tab: tab.id, detail, within, budget, previous: tab.snapshot, cursor })
+    // cursor 续读不替换当前快照（ref 仍属于首次快照的 sid），只返回续读片段
+    if (!cursor) {
+      tab.snapshot = snap
+      tab.lastElements = elements
+    }
+    try {
+      tab.lastUrl = tab.page.url()
+      tab.lastTitle = await tab.page.title()
+      ;(tab.page as any)._lastTitle = tab.lastTitle
+    } catch {
+      /* ignore */
+    }
+    return snap
+  }
+
+  /** 重新观察（工具 browser_snapshot）。 */
+  async snapshot(sessionId: string, opts: { detail?: Detail; within?: string; tab?: TabId; budget?: number; cursor?: string } = {}): Promise<SnapshotState> {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    s.toolCalls++
+    const snap = await this.observe(s, tab, opts.detail ?? 'outline', opts.within, opts.budget, opts.cursor)
+    if (opts.cursor) {
+      // 续读片段沿用当前快照的 sid（ref 仍指向首次快照）
+      return { ...snap, sid: tab.snapshot?.sid ?? snap.sid }
+    }
+    return snap
+  }
+  /** 动作后等待页面稳定：dom=DOM 变更静默；network=DOM 静默后再等网络空闲。 */
+  async settle(tab: Tab, mode: 'dom' | 'network' | 'none' = 'dom', quietMs = 300, timeoutMs = 5000): Promise<void> {
+    if (mode === 'none') return
+    try {
+      await tab.page.evaluate(
+        `(async (quiet, max) => {
+          const t0 = performance.now();
+          let last = t0;
+          const obs = new MutationObserver(() => { last = performance.now(); });
+          obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+          while (performance.now() - last < quiet && performance.now() - t0 < max) { await new Promise(r => setTimeout(r, 50)); }
+          obs.disconnect();
+        })(${quietMs}, ${timeoutMs})`,
+        quietMs,
+        timeoutMs,
+      )
+    } catch {
+      /* 页面可能正在导航，忽略 */
+    }
+    if (mode === 'network') await this.waitNetworkIdle(tab, quietMs + 200, timeoutMs)
+  }
+
+  /** 等待网络空闲：最近一次请求活动后静默 quietMs，或超时。基于 tab.net 请求表的时间戳。 */
+  async waitNetworkIdle(tab: Tab, quietMs = 500, timeoutMs = 5000): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const last = tab.net.lastActivityAt ?? 0
+      const inflight = tab.net.order.filter((r) => !r.finished && !r.failed && Date.now() - r.ts < 30000).length
+      if (inflight === 0 && Date.now() - last >= quietMs) return true
+      await new Promise((r) => setTimeout(r, 60))
+    }
+    return false
+  }
+
+  /** 为一组步骤预取确认信息（元素名/href/是否在密码表单下）。 */
+  private async confirmHints(tab: Tab, step: ActStep): Promise<{ name?: string; href?: string; download?: boolean; inPasswordForm?: boolean } | undefined> {
+    const ref = (step as any).ref
+    if (!ref) {
+      if (step.type === 'press' && (step as any).key === 'Enter' && tab.snapshot) {
+        // Enter 提交：看当前焦点元素所在表单
+        try {
+          const r = await tab.page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null
+            if (!el) return undefined
+            const f = el.closest && el.closest('form')
+            return { name: (el as any).innerText?.slice(0, 60) || el.getAttribute('placeholder') || el.getAttribute('aria-label') || '', inPasswordForm: !!(f && f.querySelector('input[type=password]')) }
+          })
+          return r
+        } catch { return undefined }
+      }
+      return undefined
+    }
+    if (!tab.snapshot) return undefined
+    const entry = tab.snapshot.refs.get(ref)
+    if (!entry) return undefined
+    try {
+      const { FIND_BY_INDEX_FN } = await import('./model/inject.ts')
+      const decl = FIND_BY_INDEX_FN.trim().replace(/^\(idx,\s*gen\)\s*=>/, 'function(idx, gen)')
+      const objectId = (await tab.cdp.send('Runtime.callFunctionOn', {
+        functionDeclaration: decl,
+        executionContextId: tab.snapshot.isolatedWorlds.get(entry.frameId),
+        arguments: [{ value: entry.idx }, { value: tab.snapshot.gen }],
+        returnByValue: false,
+      } as any)) as any
+      const id = objectId?.result?.objectId
+      if (!id) return { name: entry.name }
+      const r = (await tab.cdp.send('Runtime.callFunctionOn', {
+        objectId: id,
+        functionDeclaration: `function(){
+          const el = this;
+          const a = el.closest ? el.closest('a') : null;
+          const f = el.closest ? el.closest('form') : null;
+          const name = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('value') || '').trim().slice(0, 80);
+          return { name, href: a ? (a.href || '') : '', download: !!(a && a.hasAttribute('download')) || !!el.hasAttribute('download'), inPasswordForm: !!(f && f.querySelector('input[type=password]')) };
+        }`,
+        returnByValue: true,
+      } as any)) as any
+      return r?.result?.value ?? { name: entry.name }
+    } catch {
+      return { name: entry.name }
+    }
+  }
+
+  /** 执行一组动作（browser_act）。命中的敏感动作会挂起等用户确认（status=needs_confirmation）。 */
+  async act(sessionId: string, params: { tab?: TabId; steps: ActStep[]; observe?: boolean; settle?: 'dom' | 'network' | 'none'; detail?: Detail; timeoutMs?: number; approved?: string[] }): Promise<{
+    ok: boolean
+    steps: StepResult[]
+    status?: 'ok' | 'needs_confirmation'
+    confirm?: { requestId: string; stepIndex: number; type: string; summary: string; rule: string }
+    diff?: ActDiff
+    snapshot?: SnapshotState
+  }> {
+    const s = await this.ensure(sessionId)
+    if (s.paused) throw new BrowserError(ErrorCodes.PAUSED, '浏览器已暂停；用户需要先恢复（/browser resume 或面板里的恢复按钮）')
+    const tab = this.tab(s, params.tab)
+    const approved = new Set(params.approved ?? [])
+    const before = await this.captureDiffBase(tab)
+    const results: StepResult[] = []
+    let ok = true
+    for (let i = 0; i < params.steps.length; i++) {
+      const step = params.steps[i]
+      const t0 = Date.now()
+      s.toolCalls++
+      // 确认闸门：命中敏感规则且该步尚未批准 → 挂起并返回 needs_confirmation（这一步不执行）
+      if (s.policy.confirmSensitive) {
+        const hints = await this.confirmHints(tab, step)
+        const hit = checkSensitive(step, hints, s.policy.extraSensitiveText)
+        if (hit && !approved.has(`${i}`)) {
+          const remembered = s.policy.rememberedRules?.[hit.rule]
+          if (remembered === 'allow') {
+            tab.journal.push('action', `confirm auto-approved (remembered): ${hit.summary}`)
+          } else if (remembered === 'deny') {
+            tab.journal.push('action', `confirm auto-denied (remembered): ${hit.summary}`)
+            return { ok: false, steps: results, status: 'needs_confirmation', confirm: { requestId: '', stepIndex: i, type: hit.type, summary: hit.summary, rule: hit.rule, remembered: 'deny' } as any }
+          } else {
+            const requestId = randomBytes(6).toString('hex')
+            const confirm = { requestId, stepIndex: i, type: hit.type, summary: hit.summary, rule: hit.rule }
+            this.pushEvent?.({ event: 'session.confirm', params: { sessionId, requestId, summary: hit.summary, rule: hit.rule } })
+            const approvedNow = await this.askConfirm(s, i, step, hit, requestId)
+            if (!approvedNow) {
+              tab.journal.push('action', `confirm denied: ${hit.summary}`)
+              return { ok: false, steps: results, status: 'needs_confirmation', confirm }
+            }
+            tab.journal.push('action', `confirm approved: ${hit.summary}`)
+          }
+        }
+      }
+      try {
+        const r = await performStep({ tab, session: s, step, timeoutMs: params.timeoutMs ?? 15000 })
+        const res: StepResult = { index: i, type: step.type, ok: true, durationMs: Date.now() - t0, ...r }
+        results.push(res)
+        this.pushEvent?.({ event: 'page.action', params: { sessionId, tab: tab.id, step, result: res, ts: Date.now() } })
+        await this.settle(tab, params.settle ?? 'dom')
+        tab.journal.push('action', `${step.type} ${JSON.stringify((step as any).ref ?? (step as any).key ?? '')} ok`)
+      } catch (e: any) {
+        const code = e?.code ?? ErrorCodes.INTERNAL
+        const res: StepResult = { index: i, type: step.type, ok: false, code, message: String(e?.message ?? e), durationMs: Date.now() - t0 }
+        tab.journal.push('action', `${step.type} failed [${code}]`)
+        results.push(res)
+        this.pushEvent?.({ event: 'page.action', params: { sessionId, tab, step, result: res, ts: Date.now() } })
+        ok = false
+        break
+      }
+    }
+    const diff = await this.computeDiff(tab, before, s)
+    let snapshot: SnapshotState | undefined
+    if (params.observe !== false) {
+      const changed = !!diff && (!!diff.url || !!diff.title || !!diff.addedText || !!diff.appeared || !!diff.disappeared)
+      snapshot = await this.observe(s, tab, params.detail ?? (changed ? 'full' : 'outline'))
+    }
+    return { ok, steps: results, status: 'ok', diff, snapshot }
+  }
+
+  /** 等待用户对某个敏感动作的决定（browser_confirm / 面板 / /browser confirm）。默认 60s 超时视为拒绝。 */
+  private askConfirm(s: Session, stepIndex: number, step: ActStep, hit: ConfirmableAction, requestId: string): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const pending: PendingConfirm = {
+        requestId, stepIndex, step, summary: hit.summary, rule: hit.rule, createdAt: Date.now(),
+        resolve: (approved: boolean) => {
+          clearTimeout(timeout)
+          s.pendingConfirms.delete(requestId)
+          resolve(approved)
+        },
+      }
+      s.pendingConfirms.set(requestId, pending)
+      const timeoutMs = Math.max(1000, Number(s.policy.confirmTimeoutMs ?? 60000))
+      const timeout = setTimeout(() => {
+        if (s.pendingConfirms.delete(requestId)) resolve(false)
+      }, timeoutMs)
+    })
+  }
+
+  /**
+   * 通用确认闸门（eval 等非 act 步骤也用）：命中规则后按 rememberedRules 决定自动放行/拒绝，否则挂起等 confirm.respond。
+   * 返回 { approved, auto?: 'allow'|'deny', confirm? }（deny 时 confirm 给出 rule/remembered 标记）。
+   */
+  async requestConfirm(s: Session, hit: ConfirmableAction, stepIndex = 0, step: any = { type: 'eval' }): Promise<{ approved: boolean; auto?: 'allow' | 'deny'; confirm?: { requestId: string; stepIndex: number; type: string; summary: string; rule: string; remembered?: string } }> {
+    if (s.paused) throw new BrowserError(ErrorCodes.PAUSED, '浏览器已暂停；用户需要先恢复（/browser resume 或面板里的恢复按钮）')
+    if (!s.policy.confirmSensitive) return { approved: true }
+    const remembered = s.policy.rememberedRules?.[hit.rule]
+    if (remembered === 'allow') return { approved: true, auto: 'allow' }
+    if (remembered === 'deny') return { approved: false, auto: 'deny', confirm: { requestId: '', stepIndex, type: hit.type, summary: hit.summary, rule: hit.rule, remembered: 'deny' } }
+    const requestId = randomBytes(6).toString('hex')
+    const confirm = { requestId, stepIndex, type: hit.type, summary: hit.summary, rule: hit.rule }
+    this.pushEvent?.({ event: 'session.confirm', params: { sessionId: s.sessionId, requestId, summary: hit.summary, rule: hit.rule } })
+    const approved = await this.askConfirm(s, stepIndex, step, hit, requestId)
+    return { approved, confirm }
+  }
+
+  /** 回应确认请求（browser_confirm / 面板）。remember: 'allow'|'deny' 把决定按 rule 记入会话策略，后续同规则不再询问。 */
+  confirm(sessionId: string, requestId: string, approve: boolean, remember?: 'allow' | 'deny'): { ok: boolean; found: boolean; remembered?: string } {
+    const s = this.sessions.get(sessionId)
+    const p = s?.pendingConfirms.get(requestId)
+    if (!p) return { ok: false, found: false }
+    if (remember === 'allow' || remember === 'deny') {
+      s!.policy.rememberedRules[p.rule] = remember
+    }
+    p.resolve(approve)
+    return { ok: true, found: true, ...(remember ? { remembered: `${p.rule}=${remember}` } : {}) }
+  }
+
+  /** 清除/设置“记住的决定”（会话级）。 */
+  setRememberedRule(sessionId: string, rule: string, decision: 'allow' | 'deny' | null): Record<string, string> {
+    const s = this.sessions.get(sessionId)
+    if (!s) return {}
+    if (decision === null) delete s.policy.rememberedRules[rule]
+    else s.policy.rememberedRules[rule] = decision
+    return { ...s.policy.rememberedRules }
+  }
+
+  private async captureDiffBase(tab: Tab): Promise<{ url: string; title: string; elements: ModelElement[]; textKeys: Set<string>; bodyText: string }> {
+    let url = ''
+    let title = ''
+    try {
+      url = tab.page.url()
+      title = tab.lastTitle ?? (await tab.page.title())
+    } catch { /* ignore */ }
+    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: '', detail: 'full' })
+    const textKeys = new Set<string>()
+    for (const e of elements) if (e.isText && e.text) { const k = normSpace(e.text); if (k) textKeys.add(k) }
+    let bodyText = ''
+    try { bodyText = normSpace(await tab.page.evaluate(() => document.body?.innerText ?? '')) } catch { /* ignore */ }
+    return { url, title, elements, textKeys, bodyText }
+  }
+
+  private async computeDiff(tab: Tab, base: { url: string; title: string; elements: ModelElement[]; textKeys: Set<string>; bodyText: string }, _s: Session): Promise<ActDiff> {
+    const diff: ActDiff = {}
+    let url = ''
+    let title = ''
+    try {
+      url = tab.page.url()
+      title = await tab.page.title()
+      ;(tab.page as any)._lastTitle = title
+    } catch { /* ignore */ }
+    if (url && url !== base.url) diff.url = url
+    if (title && title !== base.title) diff.title = title
+    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: '', detail: 'full' })
+    const baseKeys = new Set(base.elements.map((e) => `${e.role}|${e.name}`))
+    const nowKeys = new Set(elements.map((e) => `${e.role}|${e.name}`))
+    const isInteractiveKey = (k: string) => !['paragraph', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6', 'listitem', 'generic'].includes(k.split('|')[0])
+    const appeared = [...nowKeys].filter((k) => !baseKeys.has(k) && !baseKeys.has(k.replace(/,/g, ''))).slice(0, 8)
+    const disappeared = [...baseKeys].filter((k) => !nowKeys.has(k)).slice(0, 8)
+    if (appeared.length) diff.appeared = appeared
+    if (disappeared.length) diff.disappeared = disappeared
+    const newTexts: string[] = []
+    for (const e of elements) {
+      if (e.isText && e.text) {
+        const k = normSpace(e.text)
+        if (k && !base.textKeys.has(k)) newTexts.push(k.slice(0, 160))
+      }
+    }
+    // 内联文本（span 等）与属性变化：比较 body.innerText 的行集合（多重集）
+    try {
+      const nowText = normSpace(await tab.page.evaluate(() => document.body?.innerText ?? ''))
+      const cnt = (str: string, sub: string) => str.split(sub).length - 1
+      if (nowText !== base.bodyText) {
+        const before = base.bodyText.split(/(?<=[。！？.!?;；]) |\n/).map((x) => x.trim()).filter(Boolean)
+        const now = nowText.split(/(?<=[。！？.!?;；]) |\n/).map((x) => x.trim()).filter(Boolean)
+        const counts = new Map<string, number>()
+        for (const l of before) counts.set(l, (counts.get(l) ?? 0) + 1)
+        for (const l of now) {
+          const c = counts.get(l) ?? 0
+          if (c > 0) counts.set(l, c - 1)
+          else if (l.length <= 200 && !newTexts.some((t) => t.includes(l) || l.includes(t))) newTexts.push(l.slice(0, 160))
+        }
+      }
+    } catch { /* ignore */ }
+    if (newTexts.length) diff.addedText = newTexts.slice(0, 6)
+    if (tab.pendingDialog) {
+      diff.dialog = tab.pendingDialog
+      tab.pendingDialog = undefined
+    }
+    if (tab.pendingDownload) {
+      diff.download = tab.pendingDownload
+      tab.pendingDownload = undefined
+    }
+    return diff
+  }
+
+  async tabs(sessionId: string, op: 'list' | 'new' | 'close' | 'switch', arg?: { tab?: TabId; url?: string }): Promise<TabInfo[]> {
+    const s = await this.ensure(sessionId)
+    if (op === 'new') await this.newTab(s, arg?.url)
+    else if (op === 'close') {
+      const t = this.tab(s, arg?.tab)
+      s.tabs = s.tabs.filter((x) => x !== t)
+      if (s.activeTab === t) s.activeTab = s.tabs[s.tabs.length - 1]
+      try { await t.page.close() } catch { /* ignore */ }
+    } else if (op === 'switch') {
+      const t = this.tab(s, arg?.tab)
+      s.activeTab = t
+      try { await t.page.bringToFront() } catch { /* ignore */ }
+    }
+    return this.info(s).tabs
+  }
+
+  async setPaused(sessionId: string, paused: boolean): Promise<void> {
+    const s = await this.ensure(sessionId)
+    s.paused = paused
+    this.pushEvent?.({ event: 'session.state', params: { sessionId, paused } })
+  }
+
+  /** 状态行（给 system-prompt 动态段用）。 */
+  async stateLine(sessionId: string): Promise<string | undefined> {
+    const s = this.sessions.get(sessionId)
+    if (!s) return undefined
+    const tab = s.activeTab
+    let url: string | undefined
+    let title: string | undefined
+    try {
+      url = tab?.page.url()
+      title = tab ? await tab.page.title() : undefined
+    } catch { /* ignore */ }
+    return [url, title ? JSON.stringify(title) : '', `标签 ${s.tabs.length}`, s.paused ? '已暂停' : ''].filter(Boolean).join(' · ')
+  }
+
+  async closeAll(): Promise<void> {
+    for (const id of [...this.sessions.keys()]) await this.close(id)
+  }
+}
+
+export function assertHttpUrl(url: string): void {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    throw new BrowserError(ErrorCodes.BAD_PARAMS, `不是合法的 URL：${url}`)
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `只允许 http/https，拒绝 ${u.protocol}`)
+  }
+}
+
+/** 空白归一化（diff 比较文本时用）。 */
+function normSpace(s: string): string {
+  return s.split(/\s+/).join(' ').trim()
+}
+
+import { installSessionExt } from './session-ext.ts'
+installSessionExt(SessionManager)

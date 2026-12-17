@@ -1,0 +1,307 @@
+/**
+ * 页面级辅助方法：read / find / shot / wait / eval / net / events / trace。
+ * 通过 SessionManager 的原型挂在 session.ts 上（在 session.ts 模块加载时 import 本文件）。
+ */
+import { join } from 'node:path'
+import { BrowserError, ErrorCodes } from '@dsh-ai-browser/protocol'
+import type { TabId } from '@dsh-ai-browser/protocol'
+import { paths, ensureDir } from './util/paths.ts'
+import { collectPageModel } from './model/snapshot.ts'
+import { FIND_BY_INDEX_FN, type RefEntry } from './model/inject.ts'
+import { EXTRACT_ARTICLES_FN, EXTRACT_LINKS_FN, EXTRACT_TEXT_FN, findInElements } from './read/extract.ts'
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+function truncateBytes(text: string, budget: number): { text: string; truncated: boolean } {
+  const total = Buffer.byteLength(text, 'utf8')
+  if (total <= budget) return { text, truncated: false }
+  const buf = Buffer.from(text, 'utf8')
+  let end = budget
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--
+  return { text: buf.subarray(0, end).toString('utf8'), truncated: true }
+}
+
+const SHOT_FIND_DECL = FIND_BY_INDEX_FN.trim().replace(/^\(idx\)\s*=>/, 'function(idx)')
+
+/**
+ * 标注截图：在主世界加一个 pointer-events:none 的覆盖层，给当前快照的每个可见元素画一个数字标签（@eN → N）与描边。
+ * 返回 restore() 用于移除覆盖层（截图后调用）。不修改页面原有 DOM。
+ */
+async function annotateSnapshot(tab: any): Promise<() => Promise<void>> {
+  const snap = tab.snapshot
+  if (!snap) return async () => {}
+  // 只在主 frame 内标注（iframe 内元素坐标不同，跳过）
+  const mainFrameId = snap.frames?.find((f: any) => f.depth === 0)?.frameId
+  const items = [...snap.refs.values()]
+    .filter((e: any) => e.rect && e.frameId === mainFrameId && e.rect.w > 0 && e.rect.h > 0)
+    .slice(0, 200)
+    .map((e: any) => ({ ref: e.ref, x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h }))
+  try {
+    await tab.page.evaluate((items: any[]) => {
+      const old = document.getElementById('__aib_ann'); if (old) old.remove()
+      const root = document.createElement('div')
+      root.id = '__aib_ann'
+      root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;'
+      for (const it of items) {
+        const box = document.createElement('div')
+        box.style.cssText = `position:absolute;left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;border:2px solid #ff2d55;box-sizing:border-box;border-radius:2px;`
+        const tag = document.createElement('span')
+        tag.textContent = it.ref.replace('@', '')
+        tag.style.cssText = 'position:absolute;left:-2px;top:-16px;background:#ff2d55;color:#fff;font:bold 11px/14px sans-serif;padding:0 3px;border-radius:2px;white-space:nowrap;'
+        box.appendChild(tag)
+        root.appendChild(box)
+      }
+      document.documentElement.appendChild(root)
+    }, items)
+  } catch { /* ignore */ }
+  return async () => {
+    try { await tab.page.evaluate(() => { const el = document.getElementById('__aib_ann'); if (el) el.remove() }) } catch { /* ignore */ }
+  }
+}
+
+export function installSessionExt(SessionManager: any): void {
+  const proto = SessionManager.prototype
+
+  proto.read = async function (sessionId: string, opts: { mode?: 'text' | 'links' | 'articles'; ref?: string; tab?: TabId; budget?: number }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const mode = opts.mode ?? 'text'
+    const frameId = (await tab.cdp.send('Page.getFrameTree')).frameTree.frame.id
+    const world = (await tab.cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'dsh-aib-read' })).executionContextId
+    let value = ''
+    if (mode === 'links') {
+      const r = (await tab.cdp.send('Runtime.evaluate', { contextId: world, expression: `(${EXTRACT_LINKS_FN})()`, returnByValue: true } as any)) as any
+      const links = r.result?.value ?? []
+      value = links.map((l: any) => `- ${l.text} → ${l.href}${l.target === '_blank' ? ' [new]' : ''}`).join('\n')
+    } else if (mode === 'articles') {
+      const r = (await tab.cdp.send('Runtime.evaluate', { contextId: world, expression: `(${EXTRACT_ARTICLES_FN})()`, returnByValue: true } as any)) as any
+      const items = r.result?.value ?? []
+      value = items.map((x: any) => (x.tag.startsWith('h') ? `\n## ${x.text}` : x.text)).join('\n').trim()
+    } else {
+      const r = (await tab.cdp.send('Runtime.evaluate', { contextId: world, expression: `(${EXTRACT_TEXT_FN})()`, returnByValue: true } as any)) as any
+      value = String(r.result?.value ?? '')
+    }
+    const { text, truncated } = truncateBytes(value, opts.budget ?? 8000)
+    s.toolCalls++
+    return { url: tab.page.url(), text, truncated, bytes: Buffer.byteLength(text, 'utf8') }
+  }
+
+  proto.find = async function (sessionId: string, opts: { query: string; limit?: number; tab?: TabId }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const snap = tab.snapshot ?? (await this.observe(s, tab, 'full'))
+    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: snap.sid, detail: 'full' })
+    // 用快照的 refs 表把 idx 映射回 @eN（find 返回的引用与当前 sid 一致）
+    const idxToRef = new Map<number, string>()
+    for (const [ref, entry] of snap.refs) idxToRef.set(entry.idx, ref)
+    const withRefs = elements.map((e, k) => ({ ...e, ref: idxToRef.get(e.i) ?? `@e${e.i + 1}` }))
+    const matches = findInElements(withRefs as any, opts.query, opts.limit ?? 10)
+    s.toolCalls++
+    return { query: opts.query, matches, sid: snap.sid }
+  }
+
+  proto.shot = async function (sessionId: string, opts: { ref?: string; fullPage?: boolean; tab?: TabId; annotate?: boolean }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const dir = paths().shots
+    ensureDir(dir)
+    const out = join(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`)
+    // 标注模式：在隔离世界给当前快照的可见元素画左上角数字标签（纯视觉叠加，不改页面 DOM）
+    let restore: (() => Promise<void>) | undefined
+    if (opts.annotate) {
+      restore = await annotateSnapshot(tab)
+    }
+    try {
+      return await takeShot(tab, out, opts, s)
+    } finally {
+      if (restore) await restore().catch(() => {})
+    }
+  }
+
+  async function takeShot(tab: any, out: string, opts: { ref?: string; fullPage?: boolean; annotate?: boolean }, s: any): Promise<{ path: string; width: number; height: number }> {
+    if (opts.ref) {
+      const steps = await import('./act/steps.ts')
+      const { entry, worldId } = await steps.resolveRef(tab, opts.ref)
+      const res = (await tab.cdp.send('Runtime.callFunctionOn', {
+        functionDeclaration: SHOT_FIND_DECL,
+        executionContextId: worldId,
+        arguments: [{ value: entry.idx }, { value: tab.snapshot?.gen ?? 0 }],
+        returnByValue: false,
+      } as any)) as any
+      const objectId = res.result?.objectId
+      const rect = (await tab.cdp.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: `function(){ const r = this.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; }`,
+        returnByValue: true,
+      } as any)) as any
+      const clip = rect.result?.value
+      if (!clip?.width) throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts.ref} 不可见，无法截图`)
+      await tab.page.screenshot({ path: out, clip } as any)
+      s.toolCalls++
+      return { path: out, width: Math.round(clip.width), height: Math.round(clip.height) }
+    }
+    await tab.page.screenshot({ path: out, fullPage: !!opts.fullPage } as any)
+    const vp = (tab.page as any).viewportSize?.() ?? { width: 0, height: 0 }
+    s.toolCalls++
+    return { path: out, width: vp.width, height: vp.height }
+  }
+
+  proto.wait = async function (sessionId: string, opts: { for: 'load' | 'idle' | 'text' | 'ref' | 'gone' | 'network'; text?: string; ref?: string; timeoutMs?: number; tab?: TabId }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const t0 = Date.now()
+    const deadline = t0 + (opts.timeoutMs ?? 10000)
+    while (Date.now() < deadline) {
+      if (opts.for === 'load') {
+        const ready = await tab.page.evaluate(() => document.readyState).catch(() => 'loading')
+        if (ready === 'complete') return { ok: true, elapsedMs: Date.now() - t0 }
+      } else if (opts.for === 'idle') {
+        await sleep(300)
+        return { ok: true, elapsedMs: Date.now() - t0 }
+      } else if (opts.for === 'network') {
+        const ok = await (this as any).waitNetworkIdle(tab, 300, Math.max(200, deadline - Date.now()))
+        return { ok, elapsedMs: Date.now() - t0 }
+      } else if (opts.for === 'text') {
+        const has = await tab.page.evaluate((t: string) => (document.body?.innerText ?? '').includes(t), opts.text ?? '').catch(() => false)
+        if (has) return { ok: true, elapsedMs: Date.now() - t0 }
+      } else if (opts.for === 'ref' || opts.for === 'gone') {
+        await this.observe(s, tab, 'outline')
+        const exists = !!tab.snapshot?.refs.get(opts.ref ?? '')
+        if (opts.for === 'ref' ? exists : !exists) return { ok: true, elapsedMs: Date.now() - t0 }
+      }
+      await sleep(150)
+    }
+    return { ok: false, elapsedMs: Date.now() - t0 }
+  }
+
+  proto.evalPage = async function (sessionId: string, opts: { code: string; ref?: string; tab?: TabId; approved?: boolean }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    // eval 是“页面内执行 JS”的逃生口：与其他敏感动作一样过确认闸门（rule=eval）
+    if (!opts.approved) {
+      const { checkSensitive } = await import('./policy.ts')
+      const hit = checkSensitive({ type: 'eval', code: opts.code })
+      if (hit) {
+        const r = await (this as any).requestConfirm(s, hit, 0, { type: 'eval', code: opts.code })
+        if (!r.approved) {
+          tab.journal.push('action', `confirm denied: eval ${String(opts.code).slice(0, 40)}`)
+          return { status: 'needs_confirmation', confirm: r.confirm ?? { requestId: '', stepIndex: 0, type: 'eval', summary: hit.summary, rule: hit.rule, remembered: r.auto } }
+        }
+        tab.journal.push('action', 'confirm approved: eval')
+      }
+    }
+    const res = (await tab.cdp.send('Runtime.evaluate', { expression: opts.code, returnByValue: true, userGesture: true, awaitPromise: true } as any)) as any
+    if (res.exceptionDetails) {
+      throw new BrowserError(ErrorCodes.INTERNAL, `页面脚本异常：${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`)
+    }
+    let v = res.result?.value
+    if (typeof v === 'string' && v.length > 4000) v = v.slice(0, 4000) + '…(截断)'
+    s.toolCalls++
+    return { value: v }
+  }
+
+  proto.net = async function (sessionId: string, opts: { op?: 'list' | 'block' | 'unblock' | 'clear'; pattern?: string; tab?: TabId; limit?: number }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const op = opts.op ?? 'list'
+    if (op === 'block' || op === 'unblock' || op === 'clear') {
+      if ((op === 'block' || op === 'unblock') && !opts.pattern) throw new BrowserError(ErrorCodes.BAD_PARAMS, '需要 pattern（URL 子串）')
+      const { setBlockPattern } = await import('./journal.ts')
+      await setBlockPattern(tab.cdp, tab.net, op, opts.pattern)
+      s.toolCalls++
+      return { text: `拦截规则：${tab.net.blocked.length ? tab.net.blocked.join(', ') : '（无）'}` }
+    }
+    s.toolCalls++
+    const { formatNet } = await import('./journal.ts')
+    return { text: formatNet(tab.net, opts.limit ?? 30) }
+  }
+
+  proto.events = async function (sessionId: string, opts: { since?: number; limit?: number; tab?: TabId; kinds?: string[] }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const since = opts.since ?? 0
+    const { items, total } = tab.journal.since(since, opts.limit ?? 20, opts.kinds)
+    const cursor = items.length ? items[items.length - 1].seq : Math.max(since, tab.journal.cursor)
+    s.toolCalls++
+    const lines = items.map((e: any) => `#${e.seq} [${e.kind}] ${e.text}`)
+    if (total > items.length) lines.push(`… 还有 ${total - items.length} 条，用 since=${cursor} 继续`)
+    return { text: lines.join('\n') || '（没有新事件）', cursor }
+  }
+
+  proto.trace = async function (sessionId: string) {
+    const { traceInfo } = await import('./trace.ts')
+    return traceInfo(sessionId)
+  }
+
+  // ---------- 面板用：screencast 控制 / 时间线 / 聚合状态 ----------
+
+  proto.screencastStart = async function (sessionId: string, tabId?: string) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, tabId)
+    await tab.screencastCtl.acquire()
+    return tab
+  }
+
+  proto.screencastStop = async function (sessionId: string, tabId?: string) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, tabId)
+    await tab.screencastCtl.release()
+    return tab
+  }
+
+  proto.screencastFrame = function (sessionId: string, tabId?: string) {
+    const s = this.sessions.get(sessionId)
+    if (!s) return { frame: null }
+    let tab
+    try { tab = this.tab(s, tabId) } catch { return { frame: null } }
+    const f = tab.screencast.frame
+    return f ? { frame: f } : { frame: null, active: tab.screencast.active, seq: tab.screencast.seq }
+  }
+
+  proto.timeline = function (sessionId: string, since = 0, limit = 50) {
+    const s = this.sessions.get(sessionId)
+    if (!s) return { items: [], cursor: since }
+    const items: any[] = []
+    for (const t of s.tabs) {
+      for (const e of t.journal.entries) {
+        if (e.seq > since && (e.kind === 'action' || e.kind === 'navigate' || e.kind === 'dialog' || e.kind === 'download' || e.kind === 'exception' || e.kind === 'console')) {
+          items.push({ seq: e.seq, ts: e.ts, kind: e.kind, text: e.text, tab: t.id })
+        }
+      }
+    }
+    items.sort((a, b) => a.seq - b.seq)
+    const cut = items.slice(-limit)
+    const cursor = cut.length ? cut[cut.length - 1].seq : since
+    return { items: cut, cursor }
+  }
+
+  proto.panelState = function (sessionId: string) {
+    // 面板（shell.overlay）拿不到 DSH 会话 id：不传时回退到“最近活跃的会话”
+    if (!sessionId) {
+      let best: any
+      for (const x of this.sessions.values()) if (!best || x.lastUsedAt > best.lastUsedAt) best = x
+      if (!best) return { exists: false }
+      sessionId = best.sessionId
+    }
+    const s = this.sessions.get(sessionId)
+    if (!s) return { exists: false }
+    const tabs = s.tabs.map((t: any) => ({
+      id: t.id, url: t.page.url(), title: (t.page as any)._lastTitle ?? '', active: t === s.activeTab,
+      screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height },
+    }))
+    const timeline = this.timeline(sessionId, 0, 30).items
+    return {
+      exists: true,
+      sessionId,
+      paused: s.paused,
+      toolCalls: s.toolCalls,
+      activeTab: s.activeTab?.id,
+      tabs,
+      pendingConfirms: [...s.pendingConfirms.values()].map((c: any) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt })),
+      policy: s.policy,
+      timeline,
+    }
+  }
+}

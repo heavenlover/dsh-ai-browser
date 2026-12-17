@@ -1,0 +1,469 @@
+/**
+ * PageModel：快照采集、ref 分配、状态头。
+ *
+ * 数据来源（全部原始 CDP）：
+ *  1. Page.getFrameTree：拿到全部 frame（same-process iframe，OOPIF 见 frame.ts 的 Target 挂载）。
+ *  2. Runtime.evaluate（隔离世界）执行 INJECT_FN：文档顺序 + open shadow root 深遍历，给出
+ *     角色/名称/几何/可见性/href/input 状态/选项/label；主导元素不够时由 AX 树兜底补全。
+ *  3. 结果融合成 RawElement 列表 → 分配 @eN ref → 渲染成紧凑文本。
+ *
+ * 隔离世界：通过 Page.createIsolatedWorld 拿到一个专属 worldId，主世界看不到任何痕迹。
+ * expando（el.__aib）只在隔离世界可见；动作层按 (frameId, worldName, idx) 找回元素。
+ */
+import { createHash } from 'node:crypto'
+import type { Detail, Snapshot } from '@dsh-ai-browser/protocol'
+import { BrowserError, ErrorCodes } from '@dsh-ai-browser/protocol'
+import { INJECT_FN, type RawElement, type RefEntry } from './inject.ts'
+import type { PwCdp, PwPage } from './kernel/kernel.ts'
+
+export const WORLD_NAME = 'dsh-aib'
+export const DEFAULT_BUDGET = 8192
+
+export interface FrameInfo {
+  frameId: string
+  url: string
+  name?: string
+  parentId?: string
+  depth: number
+}
+
+export interface SnapshotState {
+  sid: string
+  tab: string
+  url: string
+  title: string
+  detail: Detail
+  createdAt: number
+  /** ref → 元素位置 */
+  refs: Map<string, RefEntry>
+  /** 元素键 → ref（唯一重绑用） */
+  byKey: Map<string, RefEntry[]>
+  /** 快照代际号：元素 expando __aibg 的值；重渲染后新元素不具备该值 → 旧 ref 失效 */
+  gen: number
+  /** 本次使用的隔离世界 id（async，动作时按需重新创建同名世界） */
+  isolatedWorlds: Map<string, number>
+  frames: FrameInfo[]
+  /** 渲染好的完整文本（已按 budget 截断） */
+  text: string
+  truncated: boolean
+  cursor?: string
+  elementCount: number
+  bytes: number
+  /** 本次渲染被折叠掉的条目数（大列表）。 */
+  folded?: number
+  status: string
+}
+
+export interface CollectContext {
+  page: PwPage
+  cdp: PwCdp
+  tab: string
+  sid: string
+  detail: Detail
+  within?: string
+  previous?: SnapshotState
+}
+
+let sidCounter = 0
+let genCounter = 0
+/** 新的快照代际号（单调递增）。 */
+export function nextGen(): number { return ++genCounter }
+function nextSid(): string {
+  sidCounter = (sidCounter + 1) % 1e6
+  return `s${Date.now().toString(36)}${sidCounter.toString(36)}`
+}
+
+/** 获取 frame 树（扁平化）。 */
+export async function getFrames(cdp: PwCdp): Promise<FrameInfo[]> {
+  const { frameTree } = (await cdp.send('Page.getFrameTree')) as any
+  const out: FrameInfo[] = []
+  const walk = (node: any, depth: number, parentId?: string) => {
+    const f = node.frame
+    out.push({ frameId: f.id, url: f.url || '', name: f.name || undefined, parentId, depth })
+    for (const child of node.childFrames ?? []) walk(child, depth + 1, f.id)
+  }
+  walk(frameTree, 0)
+  return out
+}
+
+/** 在 frame 中确保隔离世界存在并执行 INJECT_FN。返回描述符列表（空数组表示该 frame 不可注入）。 */
+export async function collectFrameElements(cdp: PwCdp, frameId: string, gen = 0): Promise<{ elements: RawElement[]; worldId: number } | undefined> {
+  let worldId: number
+  try {
+    const res = (await cdp.send('Page.createIsolatedWorld', {
+      frameId,
+      worldName: WORLD_NAME,
+      grantUniveralAccess: false,
+    } as any)) as any
+    worldId = res.executionContextId
+  } catch {
+    return undefined
+  }
+  try {
+    const res = (await cdp.send('Runtime.evaluate', {
+      expression: `(${INJECT_FN})(${gen})`,
+      contextId: worldId,
+      returnByValue: true,
+      awaitPromise: false,
+    } as any)) as any
+    if (res.exceptionDetails) return { elements: [], worldId }
+    const value = res.result?.value
+    return { elements: Array.isArray(value) ? (value as RawElement[]) : [], worldId }
+  } catch {
+    return { elements: [], worldId }
+  }
+}
+
+/** 清理 expando（可选；同一隔离世界复用 expando，不清也不会泄漏到主世界）。 */
+export async function cleanupFrame(cdp: PwCdp, frameId: string): Promise<void> {
+  try {
+    const { executionContextId } = (await cdp.send('Page.createIsolatedWorld', { frameId, worldName: WORLD_NAME } as any)) as any
+    await cdp.send('Runtime.evaluate', {
+      expression: 'document.querySelectorAll("*").forEach(el => { if (el.__aib !== undefined) delete el.__aib })',
+      contextId: executionContextId,
+    } as any)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 按 UTF-8 字节预算截断（按行边界对齐），返回 text、bytes 与截断标记。 */
+function truncateAtBoundary(text: string, budget: number): { text: string; truncated: boolean; bytes: number } {
+  const total = Buffer.byteLength(text, 'utf8')
+  if (total <= budget) return { text, truncated: false, bytes: total }
+  const buf = Buffer.from(text, 'utf8')
+  let end = Math.max(1, Math.min(budget, buf.length))
+  const nl = buf.lastIndexOf(0x0a, end)
+  if (nl > end >> 1) end = nl
+  // 退到 UTF-8 字符边界（续字节形如 10xxxxxx）
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--
+  const out = buf.subarray(0, end).toString('utf8')
+  return { text: out, truncated: true, bytes: Buffer.byteLength(out, 'utf8') }
+}
+
+function frameLabel(f: FrameInfo): string {
+  return f.name ? `[iframe name=${JSON.stringify(f.name)}]` : `[iframe ${f.depth} 层]`
+}
+
+/** 渲染一个元素的紧凑一行。 */
+export function renderElement(e: RawElement, ref: string, headingLevel?: number): string {
+  const parts: string[] = [ref, e.role]
+  if (headingLevel) parts[1] = `heading${headingLevel}`
+  const name = e.name ? JSON.stringify(e.name) : '""'
+  parts.push(name)
+  const ex = e.extra || {}
+  if (ex.href) parts.push(`→ ${shortHref(ex.href)}`)
+  if (ex.inputType && e.role === 'textbox' && ex.inputType !== 'text') parts.push(`(${ex.inputType})`)
+  if (e.role === 'textbox' || e.role === 'searchbox' || e.role === 'combobox' && e.tag !== 'SELECT') {
+    if (ex.placeholder) parts.push(`placeholder=${JSON.stringify(ex.placeholder)}`)
+    if (ex.value !== undefined && ex.value !== '') parts.push(`value=${JSON.stringify(String(ex.value).slice(0, 40))}`)
+  }
+  if (ex.required) parts.push('required')
+  if (ex.disabled) parts.push('disabled')
+  if (ex.readonly) parts.push('readonly')
+  if (ex.checked !== undefined) parts.push(ex.checked ? 'checked' : 'unchecked')
+  if (ex.expanded) parts.push(`expanded=${ex.expanded}`)
+  if (ex.selected) parts.push(`selected=${ex.selected}`)
+  if (ex.target === '_blank') parts.push('[new]')
+  if (ex.options) parts.push(`options=[${ex.options.map((o: any) => JSON.stringify(o.label)).join(', ').slice(0, 200)}]`)
+  return parts.join(' ')
+}
+
+function shortHref(href: string): string {
+  if (href.startsWith('http://') || href.startsWith('https://')) {
+    try {
+      const u = new URL(href)
+      const path = u.pathname + u.search + u.hash
+      return (u.hostname + (path === '/' ? '' : path)).slice(0, 100)
+    } catch {
+      /* fallthrough */
+    }
+  }
+  return href.slice(0, 100)
+}
+
+/** 分配 ref、渲染文本。input: 按 frame 归并后的元素列表（已带 frameId/framePath）。 */
+export interface ModelElement extends RawElement {
+  frameId: string
+  framePath: string
+}
+
+export function buildModel(
+  elements: ModelElement[],
+  opts: { detail: Detail; within?: string; budget: number; previous?: SnapshotState; cursor?: string },
+): { refs: Map<string, RefEntry>; byKey: Map<string, RefEntry[]>; list: RefEntry[]; text: string; truncated: boolean; elementCount: number } {
+  const refs = new Map<string, RefEntry>()
+  const byKey = new Map<string, RefEntry[]>()
+  const list: RefEntry[] = []
+  let n = 0
+  for (const e of elements) {
+    const interactive = e.interactive || isInteractiveRole(e.role)
+    const keepForOutline =
+      interactive ||
+      e.role === 'heading' ||
+      e.landmark ||
+      e.role === 'dialog' ||
+      e.role === 'alertdialog'
+    const keepForFull = keepForOutline || e.isText
+    const keep = opts.detail === 'outline' ? keepForOutline : keepForFull
+    if (!keep) continue
+    // 文本块至少要有字
+    if (e.isText && !e.interactive && !(e.text && e.text.trim())) continue
+    n++
+    const ref = `@e${n}`
+    const key = elementKey(e)
+    const entry: RefEntry = { ref, idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key, rect: e.rect }
+    refs.set(ref, entry)
+    list.push(entry)
+    const arr = byKey.get(key) ?? []
+    arr.push(entry)
+    byKey.set(key, arr)
+  }
+
+  // within 过滤：只看某个 ref 的**真实子树**（靠注入脚本记录的 owner=最近进入模型的祖先下标沿链回追）。
+  // 找不到祖先信息（老数据）时退化为“同 frame 内 idx 区间”。
+  let visible = list
+  if (opts.within) {
+    const w = refs.get(opts.within)
+    if (!w) throw new BrowserError(ErrorCodes.STALE_REF, `当前快照里没有 ${opts.within}；请先调用 browser_snapshot 重新观察`)
+    const ownerOf = new Map<number, number | undefined>()
+    for (const e of elements) if (e.frameId === w.frameId) ownerOf.set(e.i, e.owner)
+    const inSubtree = (idx: number): boolean => {
+      let cur = ownerOf.get(idx)
+      const seen = new Set<number>()
+      while (cur !== undefined && cur >= 0 && !seen.has(cur)) {
+        if (cur === w.idx) return true
+        seen.add(cur)
+        cur = ownerOf.get(cur)
+      }
+      return false
+    }
+    const hasOwnerInfo = ownerOf.size > 0 && [...ownerOf.values()].some((v) => v !== undefined)
+    if (hasOwnerInfo) {
+      visible = list.filter((r) => r.frameId === w.frameId && (r.idx === w.idx || inSubtree(r.idx)))
+    } else {
+      visible = list.filter((r) => r.frameId === w.frameId && r.idx >= w.idx && r.idx <= w.idx + 60)
+    }
+  }
+
+  // 渲染为逐行文本（与 visible 一一对应，便于 cursor 续读）
+  const byKey2 = new Map<string, ModelElement>()
+  for (const e of elements) byKey2.set(`${e.frameId}\u0000${e.i}`, e)
+  // 大列表折叠：同一 frame 内连续同角色（link/listitem/option/row/menuitem）超过 FOLD_KEEP+5 条时，
+  // 只保留前 FOLD_KEEP 条 + “… 折叠 N 条同类”一行 + 最后一条。折叠只影响渲染，ref 仍完整（折叠掉的也能直接引用）。
+  const FOLD_KEEP = 20
+  const FOLD_ROLES = new Set(['link', 'listitem', 'option', 'row', 'menuitem'])
+  let folded = 0
+  const lines: string[] = []
+  const lineOf = (x: RefEntry) => ' ' + renderEntry(x, byKey2.get(`${x.frameId}\u0000${x.idx}`), opts.detail)
+  let vi = 0
+  while (vi < visible.length) {
+    const r = visible[vi]
+    let vj = vi + 1
+    if (FOLD_ROLES.has(r.role)) {
+      while (vj < visible.length && visible[vj].frameId === r.frameId && visible[vj].role === r.role) vj++
+    }
+    const runLen = vj - vi
+    if (runLen > FOLD_KEEP + 5) {
+      for (let k = vi; k < vi + FOLD_KEEP; k++) lines.push(lineOf(visible[k]))
+      const hidden = runLen - FOLD_KEEP - 1
+      folded += hidden
+      lines.push(` …（折叠 ${hidden} 条同类「${r.role}」；最后一条 ${visible[vj - 1].ref}）`)
+      lines.push(lineOf(visible[vj - 1]))
+    } else {
+      for (let k = vi; k < vj; k++) lines.push(lineOf(visible[k]))
+    }
+    vi = vj
+  }
+
+  // cursor 分页：cursor = 抽行偏移（base64），从该行开始按预算继续输出
+  let startLine = 0
+  if (opts.cursor) {
+    const n = Number(Buffer.from(opts.cursor, 'base64').toString('utf8'))
+    if (Number.isFinite(n) && n >= 0) startLine = Math.min(n, lines.length)
+  }
+  const restLines = lines.slice(startLine)
+  const full = restLines.join('\n')
+  const { text, truncated, bytes } = truncateAtBoundary(full, opts.budget)
+  let cursor: string | undefined
+  if (truncated) {
+    // 截断发生在第 k 行之后：找到 text 中最后一个换行的行下标
+    const kept = text.split('\n').length
+    cursor = Buffer.from(String(startLine + kept), 'utf8').toString('base64')
+  }
+  return { refs, byKey, list, text, truncated, bytes, cursor, startLine, totalLines: lines.length, elementCount: visible.length, folded } as any
+}
+
+function renderEntry(r: RefEntry, e: ModelElement | undefined, detail: Detail): string {
+  if (!e) return `${r.ref} ${r.role} ${JSON.stringify(r.name)}`
+  const line = renderElement(e, r.ref, e.headingLevel)
+  if (detail !== 'outline' && e.isText && e.text) {
+    const t = e.text.replace(/\s+/g, ' ').trim().slice(0, 300)
+    return `${line} ｜ ${t}`
+  }
+  return line
+}
+
+function isInteractiveRole(role: string): boolean {
+  return [
+    'button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio', 'switch',
+    'slider', 'spinbutton', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'treeitem', 'gridcell',
+    'dialog', 'alertdialog', 'summary',
+  ].includes(role)
+}
+
+function elementKey(e: { role: string; name: string; extra?: Record<string, any> }): string {
+  const href = e.extra?.href ? `|${e.extra.href}` : ''
+  return `${e.role}|${e.name}${href}`
+}
+
+/** 状态头（L0）。 */
+export async function buildStatusLine(page: PwPage, extra: { paused?: boolean; tabs?: number } = {}): Promise<string> {
+  let url = ''
+  let title = ''
+  try {
+    url = page.url()
+    title = await page.title()
+  } catch {
+    /* ignore */
+  }
+  let scroll = ''
+  try {
+    scroll = await page.evaluate('[Math.round(scrollY), Math.round(document.documentElement.scrollHeight)]').then((v: any) => `${v[0]}/${v[1]}`)
+  } catch {
+    /* ignore */
+  }
+  let vp = ''
+  try {
+    vp = await page.evaluate('[innerWidth, innerHeight]').then((v: any) => `${v[0]}×${v[1]}`)
+  } catch {
+    /* ignore */
+  }
+  let focus = ''
+  try {
+    focus = await page.evaluate(() => {
+      const el = document.activeElement
+      if (!el || el === document.body || el === document.documentElement) return ''
+      const name = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.innerText || el.id || '').trim().replace(/s+/g, ' ').slice(0, 40)
+      return `${el.tagName.toLowerCase()}${name ? ' ' + JSON.stringify(name) : ''}`
+    }).then((v: any) => String(v ?? ''))
+  } catch { /* ignore */ }
+  let ready = ''
+  try {
+    ready = await page.evaluate(() => document.readyState).then((v: any) => String(v ?? ''))
+  } catch { /* ignore */ }
+  const bits = [url, title ? JSON.stringify(title) : '', `视口 ${vp}`, `滚动 ${scroll}`]
+  if (focus) bits.push(`焦点 ${focus}`)
+  if (ready && ready !== 'complete') bits.push(`加载中(${ready})`)
+  if (extra.tabs !== undefined) bits.push(`标签 ${extra.tabs}`)
+  if (extra.paused) bits.push('已暂停')
+  return bits.filter(Boolean).join(' · ')
+}
+
+/** 采集整个页面的模型（所有 frame）。 */
+export async function collectPageModel(
+  ctx: CollectContext,
+  opts: { maxFrames?: number; gen?: number } = {},
+): Promise<{ elements: ModelElement[]; frames: FrameInfo[]; isolatedWorlds: Map<string, number> }> {
+  const frames = await getFrames(ctx.cdp)
+  const elements: ModelElement[] = []
+  const isolatedWorlds = new Map<string, number>()
+  const main = frames.find((f) => f.depth === 0) ?? frames[0]
+  for (const f of frames.slice(0, opts.maxFrames ?? 20)) {
+    if (f.url.startsWith('about:') && f.depth > 0) continue
+    const res = await collectFrameElements(ctx.cdp, f.frameId, opts.gen ?? 0)
+    if (!res) continue
+    isolatedWorlds.set(f.frameId, res.worldId)
+    const framePath = f.frameId === main?.frameId ? '' : f.frameId
+    for (const el of res.elements) {
+      elements.push({ ...el, frameId: f.frameId, framePath })
+    }
+  }
+  return { elements, frames, isolatedWorlds }
+}
+
+/** 完整快照流程：采集 → 分配 ref → 渲染 → 返回 SnapshotState。 */
+export async function takeSnapshot(
+  ctx: Omit<CollectContext, 'sid' | 'detail'> & { detail?: Detail; within?: string; budget?: number; cursor?: string },
+): Promise<SnapshotState> {
+  const detail = ctx.detail ?? 'outline'
+  const sid = nextSid()
+  const gen = ctx.cursor ? (ctx.previous?.gen ?? nextGen()) : nextGen()
+  const { elements, frames, isolatedWorlds } = await collectPageModel({ ...ctx, sid, detail }, { gen })
+  const built = buildModel(elements, { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor })
+  let url = ''
+  try {
+    url = ctx.page.url()
+  } catch { /* ignore */ }
+  let title = ''
+  try {
+    title = await ctx.page.title()
+  } catch { /* ignore */ }
+  const status = await buildStatusLine(ctx.page)
+  return {
+    gen,
+    sid,
+    tab: ctx.tab,
+    url,
+    title,
+    detail,
+    createdAt: Date.now(),
+    refs: built.refs,
+    byKey: built.byKey,
+    isolatedWorlds,
+    frames,
+    text: built.text,
+    truncated: built.truncated,
+    cursor: (built as any).cursor,
+    elementCount: built.elementCount,
+    bytes: built.bytes,
+    folded: (built as any).folded,
+    status,
+  }
+}
+
+/** 把 SnapshotState 转成协议里的 Snapshot（供工具输出）。 */
+export function toProtocolSnapshot(s: SnapshotState): Snapshot {
+  return {
+    sid: s.sid,
+    tab: s.tab,
+    url: s.url,
+    title: s.title,
+    status: s.status,
+    text: s.text,
+    truncated: s.truncated,
+    cursor: s.cursor,
+    elementCount: s.elementCount,
+    bytes: s.bytes,
+    folded: s.folded,
+    untrusted: true,
+  }
+}
+
+export function hashKey(s: string): string {
+  return createHash('sha1').update(s).digest('hex').slice(0, 12)
+}
+
+/** 返回 SnapshotState + 本次采集到的元素（供 diff 使用，避免重复采集）。 */
+export async function takeSnapshotWithElements(
+  ctx: Omit<CollectContext, 'sid' | 'detail'> & { detail?: Detail; within?: string; budget?: number; cursor?: string },
+): Promise<{ snap: SnapshotState; elements: ModelElement[] }> {
+  const detail = ctx.detail ?? 'outline'
+  const sid = nextSid()
+  const gen = ctx.cursor ? (ctx.previous?.gen ?? nextGen()) : nextGen()
+  const { elements, frames, isolatedWorlds } = await collectPageModel({ ...ctx, sid, detail }, { gen })
+  const built = buildModel(elements, { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor })
+  let url = ''
+  try { url = ctx.page.url() } catch { /* ignore */ }
+  let title = ''
+  try { title = await ctx.page.title() } catch { /* ignore */ }
+  const status = await buildStatusLine(ctx.page)
+  const snap: SnapshotState = {
+    gen,
+    sid, tab: ctx.tab, url, title, detail, createdAt: Date.now(),
+    refs: built.refs, byKey: built.byKey, isolatedWorlds, frames,
+    text: built.text, truncated: built.truncated, cursor: (built as any).cursor, elementCount: built.elementCount,
+    bytes: built.bytes ?? Buffer.byteLength(built.text, 'utf8'), folded: (built as any).folded, status,
+  }
+  return { snap, elements }
+}

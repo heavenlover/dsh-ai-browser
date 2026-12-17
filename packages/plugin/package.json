@@ -1,0 +1,47 @@
+{
+  "name": "dsh-ai-browser",
+  "version": "0.1.0",
+  "description": "AI 专用浏览器（给 DeepSeek Harness 的 Agent 用）：开源 Chromium 内核 + 语义页面模型 + 浏览器工具。",
+  "icon": "assets/logo.svg",
+  "type": "module",
+  "main": "lib/index.js",
+  "license": "MIT",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "browser",
+    "agent"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
+    }
+  },
+  "files": [
+    "lib",
+    "client",
+    "daemon",
+    "cordis.patch.yml",
+    "skills",
+    "assets"
+  ],
+  "scripts": {
+    "build": "bun build src/index.ts --target=node --format=esm --outfile=lib/index.js --packages external"
+  },
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": "./client/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  }
+}

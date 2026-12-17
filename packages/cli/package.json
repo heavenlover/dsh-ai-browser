@@ -1,0 +1,13 @@
+{
+  "name": "@dsh-ai-browser/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/main.ts",
+  "bin": {
+    "aib": "src/main.ts"
+  },
+  "dependencies": {
+    "@dsh-ai-browser/protocol": "workspace:*",
+    "@dsh-ai-browser/client": "workspace:*"
+  }
+}
