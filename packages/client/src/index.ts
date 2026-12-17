@@ -4,7 +4,7 @@
  *  - RpcClient：WebSocket JSON-RPC，自动重连、请求超时、取消（AbortSignal）。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BrowserError, ErrorCodes, type OpenResult, type SessionInfo, type TabInfo } from '@dsh-ai-browser/protocol'
@@ -26,9 +26,42 @@ export interface ClientOptions {
   daemonEntry?: string
 }
 
+/** 项目根：AIB_ROOT > 从本文件向上找 dsh-ai-browser-workspace 或 .browsers > 向上 3 层。 */
 function projectRoot(): string {
-  // client 位于 packages/client/src 或打包后同目录；用两级上找 package.json
-  return process.env.AIB_ROOT || new URL('../../../', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+  if (process.env.AIB_ROOT) return process.env.AIB_ROOT
+  let dir = dirname(fileURLToPath(import.meta.url))
+  for (let i = 0; i < 8; i++) {
+    try {
+      if (existsSync(join(dir, '.browsers'))) return dir
+      const pj = join(dir, 'package.json')
+      if (existsSync(pj) && (JSON.parse(readFileSync(pj, 'utf8')) as any).name === 'dsh-ai-browser-workspace') return dir
+    } catch { /* ignore */ }
+    const up = dirname(dir)
+    if (up === dir) break
+    dir = up
+  }
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+}
+
+/**
+ * daemon 入口解析（按优先级）：
+ *  1. opts.daemonEntry / AIB_DAEMON_ENTRY
+ *  2. 与插件同包的 daemon bundle（插件打包环境）：<lib 目录>/../daemon/daemon.js（node 目标、含 ws，任何运行时都能跑）
+ *  3. <root>/packages/daemon/dist/daemon.js（构建产物）
+ *  4. <root>/packages/daemon/src/main.ts（源码环境，需 bun / node>=22.6 类型剥离）
+ */
+function resolveDaemonEntry(opts: ClientOptions): string {
+  if (opts.daemonEntry) return opts.daemonEntry
+  if (process.env.AIB_DAEMON_ENTRY) return process.env.AIB_DAEMON_ENTRY
+  const here = dirname(fileURLToPath(import.meta.url))
+  for (const rel of ['../daemon/daemon.js', '../../daemon/daemon.js', './daemon/daemon.js']) {
+    const c = resolve(here, rel)
+    if (existsSync(c)) return c
+  }
+  const root = projectRoot()
+  const dist = join(root, 'packages', 'daemon', 'dist', 'daemon.js')
+  if (existsSync(dist)) return dist
+  return join(root, 'packages', 'daemon', 'src', 'main.ts')
 }
 
 export function aiBrowserHome(opts: ClientOptions = {}): string {
@@ -64,6 +97,52 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms))
 }
 
+interface RuntimeChoice { kind: 'bun' | 'node'; bin: string; env?: Record<string, string> }
+
+function isFile(p: string): boolean { try { return existsSync(p) && statSync(p).isFile() } catch { return false } }
+
+/** 在 PATH 里找一个可执行文件（Windows 会加 .exe / .cmd）。 */
+function which(name: string): string | undefined {
+  const pathEnv = process.env.PATH || process.env.Path || ''
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
+  for (const dir of pathEnv.split(process.platform === 'win32' ? ';' : ':')) {
+    if (!dir) continue
+    for (const ext of exts) {
+      const c = join(dir, name + ext)
+      if (isFile(c)) return c
+    }
+  }
+  return undefined
+}
+
+function globDshNode(): string | undefined {
+  const dshHome = process.env.DSH_HOME || join(process.env.USERPROFILE || process.env.HOME || '.', '.dsh')
+  const cands: string[] = []
+  const rtDir = join(dshHome, 'dsh-runtimes')
+  try {
+    for (const d of readdirSync(rtDir)) cands.push(join(rtDir, d, 'dependencies', 'node', 'bin', 'node.exe'), join(rtDir, d, 'dependencies', 'node', 'bin', 'node'))
+  } catch { /* ignore */ }
+  for (const c of cands) if (isFile(c)) return c
+  return undefined
+}
+
+function resolveRuntime(): RuntimeChoice {
+  const explicit = process.env.AIB_RUNTIME
+  if (explicit && isFile(explicit)) return { kind: /bun/i.test(explicit) ? 'bun' : 'node', bin: explicit }
+  const v: any = (process as any).versions || {}
+  if (v.bun) return { kind: 'bun', bin: process.execPath }
+  if (v.node && !v.electron && v.node) return { kind: 'node', bin: process.execPath }
+  const dshNode = globDshNode()
+  if (dshNode) return { kind: 'node', bin: dshNode }
+  const bun = which('bun')
+  if (bun) return { kind: 'bun', bin: bun }
+  const node = which('node')
+  if (node) return { kind: 'node', bin: node }
+  // Electron 宿主：以 node 模式运行（ELECTRON_RUN_AS_NODE=1）
+  if (v.electron) return { kind: 'node', bin: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } }
+  return { kind: 'node', bin: process.execPath }
+}
+
 /** 确保 daemon 在线。返回 daemon 信息；失败时抛出明确错误（含 KERNEL_MISSING 原因）。 */
 export async function ensureDaemon(opts: ClientOptions = {}): Promise<DaemonInfo> {
   const existing = readDaemonInfo(opts)
@@ -84,13 +163,20 @@ export async function ensureDaemon(opts: ClientOptions = {}): Promise<DaemonInfo
 
   const entry = resolveDaemonEntry(opts)
   if (!existsSync(entry)) throw new BrowserError(ErrorCodes.INTERNAL, `找不到 daemon 入口：${entry}（可设 AIB_ROOT 或 AIB_DAEMON_ENTRY）`)
-  // 运行时无关：bun 用 `bun run`；node/electron 用 `node <entry>`（daemon bundle 是 node 目标，含 ws）
-  const isBun = !!(process as any).versions?.bun
-  const args = isBun ? ['run', entry] : [entry]
-  const child = spawn(process.execPath, args, {
+  // 运行时无关：daemon 是 node 目标 bundle（含 ws），node 与 bun 都能跑。
+  // DSH 桌面端里 process.execPath 是 Electron（不是 node）——必须找一个能跑 JS 的运行时：
+  //  1. 当前进程是 bun → 直接用 bun
+  //  2. 当前进程是 node → node
+  //  3. AIB_RUNTIME 环境变量指定
+  //  4. DSH 自带 node（$DSH_HOME/dsh-runtimes/*/dependencies/node/bin/node[.exe] 或 runtime/primary-runtime 下）
+  //  5. PATH 上的 bun / node
+  //  6. 最后回退到 process.execPath + ELECTRON_RUN_AS_NODE=1（Electron 以 node 模式跑脚本）
+  const rt = resolveRuntime()
+  const args = rt.kind === 'bun' ? ['run', entry] : [entry]
+  const child = spawn(rt.bin, args, {
     detached: true,
     stdio: 'ignore',
-    env: { ...process.env, AIB_HOME: aiBrowserHome(opts) },
+    env: { ...process.env, AIB_HOME: aiBrowserHome(opts), ...(rt.env ?? {}) },
     windowsHide: true,
   })
   child.unref()

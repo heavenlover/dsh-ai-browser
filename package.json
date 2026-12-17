@@ -13,13 +13,14 @@
     "test:m1": "bun run tests/m1.ts",
     "test:m2": "bun run tests/m2.ts",
     "test:panel": "bun run tests/panel-smoke.ts",
-    "test": "bun run tests/smoke.ts && bun run tests/plugin-smoke.ts && bun run tests/m1.ts && bun run tests/m2.ts && bun run tests/panel-smoke.ts && bun run tests/m4.ts && bun run tests/m5.ts && bun run tests/client-smoke.ts",
+    "test": "bun run tests/smoke.ts && bun run tests/plugin-smoke.ts && bun run tests/m1.ts && bun run tests/m2.ts && bun run tests/panel-smoke.ts && bun run tests/m4.ts && bun run tests/m5.ts && bun run tests/client-smoke.ts && bun run tests/lib-smoke.ts",
     "build:daemon": "bun build packages/daemon/src/main.ts --target=node --outfile=packages/daemon/dist/daemon.js",
     "build:plugin": "bun build packages/plugin/src/index.ts --target=node --format=esm --outfile=packages/plugin/lib/index.js && bun build packages/daemon/src/main.ts --target=node --outfile=packages/plugin/daemon/daemon.js",
     "install-kernel": "PLAYWRIGHT_BROWSERS_PATH=$PWD/.browsers ./node_modules/.bin/playwright-core install chromium-headless-shell",
     "test:m4": "bun run tests/m4.ts",
     "test:m5": "bun run tests/m5.ts",
-    "test:client": "bun run tests/client-smoke.ts"
+    "test:client": "bun run tests/client-smoke.ts",
+    "test:lib": "bun run tests/lib-smoke.ts"
   },
   "dependencies": {
     "playwright-core": "1.66.0"

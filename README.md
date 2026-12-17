@@ -2,7 +2,7 @@
 
 > 状态：**已实现（M0–M4 + 优化，v0.1）**。下方第 1–15 节是设计规划（总纲），实现进展 / 运行机制 / 测试 / 安装说明见第 16 节。
 > 目标读者：后续参与实现的开发者 / 模型。接口细节可以调整，但「设计原则」和「安全模型」两条红线不要动。
-> 测试：smoke 15、plugin-smoke 20、m1 33、m2 29、panel-smoke 17、m4 28、m5 19、client-smoke 14（共 175 项，全绿）。
+> 测试：smoke 15、plugin-smoke 20、m1 33、m2 29、panel-smoke 17、m4 28、m5 19、client-smoke 14、lib-smoke 8（共 183 项，全绿）。
 
 ---
 
@@ -452,6 +452,7 @@ bun run tests/panel-smoke.ts                  # M3：/ai-browser 路由（panel/
 bun run tests/m4.ts                           # M4：remember 决定/超时/折叠/waitUntil network/内核崩溃恢复
 bun run tests/m5.ts                           # M4+：eval 确认闸门/within 精确子树/contenteditable/状态头
 bun run tests/client-smoke.ts                 # 客户端模块：原生侧栏 tab（sidebarRightTabs）/ slots / guide / openSidebarTab
+bun run tests/lib-smoke.ts                    # 打包产物 lib/index.js：bun 与 DSH node 24 两种宿主下 browser_open
 bun run build:plugin                          # 重建插件产物（lib + client + daemon bundle）
 bun run packages/cli/src/main.ts open https://example.com    # 独立 CLI（aib）
 ```
@@ -528,7 +529,8 @@ ai-browser/
   - ~~兜底浮层~~：已移除（`shell.overlay` 小窗会遮住输入框），只保留右侧栏原生标签。
   - `dsh.client.inject` 声明了 `@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-sidebar-right`、`@deepseek-ai/dsh-client-modules`。
 - **DSH 打包与安装（M3）**：`bun run build:plugin` → `lib/index.js`（自包含 client+protocol）、`client/client.js`、`daemon/daemon.js`（node 目标、含 ws）；插件无运行时依赖；profile `file:` 依赖 + bundles + `cordis.patch.yml` 的 `root`。
-- **运行时无关**：daemon 的 WS 服务用 `node:http + ws`（node 24 与 bun 都能跑）；client 启动 daemon 时 bun 用 `bun run entry`、node/electron 用 `node entry`；`playwright()` 多候选路径加载。
+- **运行时无关**：daemon 的 WS 服务用 `node:http + ws`（node 24 与 bun 都能跑）；client 启动 daemon 时按 `resolveRuntime()` 选运行时（当前进程是 bun → bun；是 node → node；否则 DSH 自带 node（`~/.dsh/dsh-runtimes/*/dependencies/node/bin/node.exe`）→ PATH 上 bun/node → 最后 Electron 宿主用 `ELECTRON_RUN_AS_NODE=1`），`resolveDaemonEntry()` 优先用插件同包 daemon bundle（`lib/../daemon/daemon.js`）再退源码 `main.ts`；`playwright()` 多候选路径加载。
+  - **⚠ 产物同步**：`lib/index.js` 是打包产物，必须用 `bun run build:plugin` 重建（不要手改），否则会像之前 `resolveDaemonEntry is not defined` 那样：src 改了但 lib 没跟上（源码改了、插件加载的却是旧 lib）。`tests/lib-smoke.ts` 直接加载 lib、在 bun 与 DSH node 24 两种宿主下走 `browser_open` 回归。
 - **路径**：`paths.ts` 的 `findRoot()`：`AIB_ROOT` > 向上找 > `$DSH_HOME/ai-browser`；`browsersDir()`：`AIB_BROWSERS_PATH` > `root/.browsers` > `$DSH_HOME/ai-browser/browsers`；`AIB_HOME` 覆盖数据目录。
 - **插件配置（apply 的 config）**：`root`、`home`、`browsersPath`、`headless: true`、`daemonEntry`、`playwrightDir`。
 

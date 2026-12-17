@@ -1,7 +1,8 @@
 // node_modules/.bun/@dsh-ai-browser+client@file+packages+client/node_modules/@dsh-ai-browser/client/src/index.ts
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // packages/protocol/src/index.ts
 var ErrorCodes = {
@@ -34,7 +35,40 @@ class BrowserError extends Error {
 
 // node_modules/.bun/@dsh-ai-browser+client@file+packages+client/node_modules/@dsh-ai-browser/client/src/index.ts
 function projectRoot() {
-  return process.env.AIB_ROOT || new URL("../../../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  if (process.env.AIB_ROOT)
+    return process.env.AIB_ROOT;
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0;i < 8; i++) {
+    try {
+      if (existsSync(join(dir, ".browsers")))
+        return dir;
+      const pj = join(dir, "package.json");
+      if (existsSync(pj) && JSON.parse(readFileSync(pj, "utf8")).name === "dsh-ai-browser-workspace")
+        return dir;
+    } catch {}
+    const up = dirname(dir);
+    if (up === dir)
+      break;
+    dir = up;
+  }
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+}
+function resolveDaemonEntry(opts) {
+  if (opts.daemonEntry)
+    return opts.daemonEntry;
+  if (process.env.AIB_DAEMON_ENTRY)
+    return process.env.AIB_DAEMON_ENTRY;
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const rel of ["../daemon/daemon.js", "../../daemon/daemon.js", "./daemon/daemon.js"]) {
+    const c = resolve(here, rel);
+    if (existsSync(c))
+      return c;
+  }
+  const root = projectRoot();
+  const dist = join(root, "packages", "daemon", "dist", "daemon.js");
+  if (existsSync(dist))
+    return dist;
+  return join(root, "packages", "daemon", "src", "main.ts");
 }
 function aiBrowserHome(opts = {}) {
   return opts.home || process.env.AIB_HOME || join(projectRoot(), ".data");
@@ -66,6 +100,62 @@ async function health(info) {
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+function isFile(p) {
+  try {
+    return existsSync(p) && statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+function which(name) {
+  const pathEnv = process.env.PATH || process.env.Path || "";
+  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  for (const dir of pathEnv.split(process.platform === "win32" ? ";" : ":")) {
+    if (!dir)
+      continue;
+    for (const ext of exts) {
+      const c = join(dir, name + ext);
+      if (isFile(c))
+        return c;
+    }
+  }
+  return;
+}
+function globDshNode() {
+  const dshHome = process.env.DSH_HOME || join(process.env.USERPROFILE || process.env.HOME || ".", ".dsh");
+  const cands = [];
+  const rtDir = join(dshHome, "dsh-runtimes");
+  try {
+    for (const d of readdirSync(rtDir))
+      cands.push(join(rtDir, d, "dependencies", "node", "bin", "node.exe"), join(rtDir, d, "dependencies", "node", "bin", "node"));
+  } catch {}
+  for (const c of cands)
+    if (isFile(c))
+      return c;
+  return;
+}
+function resolveRuntime() {
+  const explicit = process.env.AIB_RUNTIME;
+  if (explicit && isFile(explicit))
+    return { kind: /bun/i.test(explicit) ? "bun" : "node", bin: explicit };
+  const v = process.versions || {};
+  if (v.bun)
+    return { kind: "bun", bin: process.execPath };
+  if (v.node && !v.electron && v.node)
+    return { kind: "node", bin: process.execPath };
+  const dshNode = globDshNode();
+  if (dshNode)
+    return { kind: "node", bin: dshNode };
+  const bun = which("bun");
+  if (bun)
+    return { kind: "bun", bin: bun };
+  const node = which("node");
+  if (node)
+    return { kind: "node", bin: node };
+  if (v.electron)
+    return { kind: "node", bin: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } };
+  return { kind: "node", bin: process.execPath };
+}
 async function ensureDaemon(opts = {}) {
   const existing = readDaemonInfo(opts);
   if (existing && await health(existing))
@@ -86,12 +176,12 @@ async function ensureDaemon(opts = {}) {
   const entry = resolveDaemonEntry(opts);
   if (!existsSync(entry))
     throw new BrowserError(ErrorCodes.INTERNAL, `找不到 daemon 入口：${entry}（可设 AIB_ROOT 或 AIB_DAEMON_ENTRY）`);
-  const isBun = !!process.versions?.bun;
-  const args = isBun ? ["run", entry] : [entry];
-  const child = spawn(process.execPath, args, {
+  const rt = resolveRuntime();
+  const args = rt.kind === "bun" ? ["run", entry] : [entry];
+  const child = spawn(rt.bin, args, {
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, AIB_HOME: aiBrowserHome(opts) },
+    env: { ...process.env, AIB_HOME: aiBrowserHome(opts), ...rt.env ?? {} },
     windowsHide: true
   });
   child.unref();
