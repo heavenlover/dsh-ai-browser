@@ -1,18 +1,15 @@
 /**
  * dsh-ai-browser 客户端（DSH Web 客户端模块）。
  *
- * 通过 window.__ModuleLoader__.load 注册；主要做两件事：
- *
- * 1) 原生右侧栏标签「AI 浏览器」（配合 DSH Better Sidebar / 官方右侧栏）
+ * 通过 window.__ModuleLoader__.load 注册；只做一件事：原生右侧栏标签「AI 浏览器」
+ * （配合 DSH Better Sidebar / 官方右侧栏）。
  *    - ctx.inject(['sidebarRightTabs'], ...) 注册一个 tab 类型：
  *      id = 'dsh-ai-browser'，kind = 'ai-browser'，priority 'extension'，keepMounted:true，
  *      guide 卡片（新标签页的「AI 浏览器」入口）。
  *    - 往插槽 sidebar.right.pane.tab 注册主体（key 与 tab id 相同），
  *      sidebar.right.pane.tab.title 注册标题（标签芯片）。
  *    - 提供 openSidebarTab(ctx)：ctx.get('sidebarRight').openTab('ai-browser')。
- *
- * 2) 兜底浮层（shell.overlay）：当右侧栏不可用（无 sidebarRightTabs 服务）时也能看到/控制浏览器。
- *    右下角小窗：状态点、实时画面、标签页、时间线、暂停/恢复、确认卡片。
+ * 不再注册右下角浮层（shell.overlay），避免遮挡输入框。
  *
  * HTTP 用页面同源（document.baseURI）轮询：/ai-browser/panel、/ai-browser/frame、/ai-browser/cmd。
  * 只用 React.createElement（不经 jsx 变换），样式内联，无 CSS 文件。
@@ -261,57 +258,11 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    // ---- 2) 兜底浮层（无侧栏服务时）----
-    function OverlayPanel() {
-      const [open, setOpen] = React.useState(true)
-      const { state, error, frame, cmd } = useBrowserState({ visible: open })
-      const exists = !!(state && state.exists)
-      const tabs = (state && state.tabs) || []
-      const confirms = (state && state.pendingConfirms) || []
-      const timeline = (state && state.timeline) || []
-      if (!open) {
-        return h('div', { style: { ...S.wrap, width: 'auto' } },
-          h('div', { style: { ...S.head, borderRadius: 10 }, onClick: () => setOpen(true) },
-            h('span', { style: S.dot(exists && !state.paused) }),
-            h('span', { style: S.title }, 'AI 浏览器'),
-            h('span', { style: { color: C.faint } }, exists ? (state.paused ? '已暂停' : '▲') : '未启动')))
-      }
-      return h('div', { style: S.wrap },
-        h('div', { style: S.head, onClick: () => setOpen(false) },
-          h('span', { style: S.dot(exists && !state.paused) }),
-          h('span', { style: S.title }, 'AI 浏览器' + (exists ? ` · ${tabs.length} 标签` : '')),
-          h('span', { style: { color: C.faint } }, error ? '⚠' : '▼')),
-        h('div', { style: S.body },
-          h(BrowserBody, { visible: open, header: false }),
-          h('div', { style: { ...S.row, marginTop: 6, borderTop: '1px solid ' + C.line, paddingTop: 6 } },
-            h('button', { style: S.btn(false), title: '在右侧栏打开', onClick: () => {
-              try { if (window.__AIB_OPEN_SIDEBAR__) window.__AIB_OPEN_SIDEBAR__(); setOpen(false) } catch { /* ignore */ }
-            } }, '侧栏打开 ↗'))))
-    }
-
     function apply(ctx) {
-      let hasSidebar = false
       try {
         const d = registerSidebarTab(ctx)
-        hasSidebar = !!d
         ctx.effect && ctx.effect(() => () => { if (d) d() }, 'ai-browser: sidebar tab')
       } catch (e) { if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] sidebar registration failed', e) }
-
-      // 暴露给浮层的“侧栏打开”按钮
-      try {
-        window.__AIB_OPEN_SIDEBAR__ = () => openSidebarTab(ctx)
-      } catch { /* ignore */ }
-
-      // 浮层始终注册（右下角）；有侧栏时仍然保留，方便随时看状态/暂停
-      try {
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay',
-          id: NS + '-panel',
-          order: 30,
-        }, OverlayPanel))
-      } catch (e) {
-        if (typeof console !== 'undefined') console.warn('[dsh-ai-browser] overlay 注册失败', e)
-      }
     }
 
     return { name, inject, apply, openSidebarTab, TAB_ID, TAB_KIND }

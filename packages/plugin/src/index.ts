@@ -353,7 +353,12 @@ function stateSection(line: string): { name: string; content: string } {
  * 只监听本机。不做跨域头。
  */
 function registerPanelRoutes(ctx: any): void {
-  const ws = ctx.get?.('webServer') ?? ctx.webServer
+  let ws: any
+  try { ws = ctx.get?.('webServer') } catch { /* ignore */ }
+  if (ws === undefined) {
+    // Cordis 对未 declare inject 的服务属性读取会抛 "cannot get property ... without inject"，这里必须兜住
+    try { ws = ctx.webServer } catch { /* 未注入 webServer：跳过面板路由即可 */ }
+  }
   if (!ws || typeof ws.register !== 'function') return
   const handler = async (req: any, res: any) => {
     const url = new URL(String(req.url ?? '/'), 'http://ai-browser.internal')
@@ -521,7 +526,13 @@ export function apply(ctx: any, config: any = {}): void {
   })
 
   // /ai-browser HTTP 路由：给客户端面板（同源 fetch）与调试用
-  registerPanelRoutes(ctx)
+  // webServer 是可选服务：用嵌套 inject 等它就绪后再挂路由（参照 dshmarket 的 ctx.inject(['webServer'], ...) 用法），
+  // 直接读未 inject 的 ctx.webServer 会让整个插件 apply 抛错、被标记为异常。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], (hostCtx: any) => registerPanelRoutes(hostCtx))
+  } else {
+    registerPanelRoutes(ctx)
+  }
 
   // 内嵌技能
   const skills = typeof ctx.get === 'function' ? ctx.get('skills') : undefined

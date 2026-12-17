@@ -4,7 +4,7 @@
  *  - 模块导出 name/inject/apply/openSidebarTab
  *  - apply 后注册了原生右侧栏 tab 类型（id=dsh-ai-browser, kind=ai-browser, guide 1 条）
  *  - 注册了 sidebar.right.pane.tab / sidebar.right.pane.tab.title 两个插槽（key 与 tab id 一致）
- *  - 注册了 shell.overlay 浮层
+ *  - 不注册 shell.overlay 浮层（已移除右下角浮层）
  *  - openSidebarTab(ctx) 调用了 sidebarRight.openTab('ai-browser')
  *  - 两个插槽组件在假 React 下能 render 不抛错
  * 用法：bun run tests/client-smoke.ts
@@ -92,7 +92,7 @@ async function main() {
   const titleSlot = registeredSlots.find((s) => s.def.name === 'sidebar.right.pane.tab.title')
   check('两个插槽的 key 都是 dsh-ai-browser（与 tab id 一致）', bodySlot?.def.key === 'dsh-ai-browser' && titleSlot?.def.key === 'dsh-ai-browser', { b: bodySlot?.def.key, t: titleSlot?.def.key })
   check('插槽 inject 返回 sessionId', typeof bodySlot?.def.inject === 'function' && bodySlot.def.inject('sess-123').sessionId === 'sess-123', bodySlot?.def.inject?.('sess-123'))
-  check('注册了 shell.overlay 浮层', names.includes('shell.overlay'), names)
+  check('不再注册 shell.overlay 浮层（避免遮挡输入框）', !names.includes('shell.overlay'), names)
 
   console.log('3) openSidebarTab 调 sidebarRight.openTab(kind)')
   const ok = mod.openSidebarTab(ctx)
@@ -107,11 +107,6 @@ async function main() {
     const t = titleSlot.comp({ sessionId: 'sess-1' })
     check('SidebarTitle 渲染返回 element', !!t && t.$$el === true, Object.keys(t ?? {}))
   } catch (e: any) { check('SidebarTitle 渲染不抛错', false, String(e?.message ?? e)) }
-  const overlay = registeredSlots.find((s) => s.def.name === 'shell.overlay')
-  try {
-    const o = overlay.comp()
-    check('OverlayPanel 渲染返回 element', !!o && o.$$el === true, Object.keys(o ?? {}))
-  } catch (e: any) { check('OverlayPanel 渲染不抛错', false, String(e?.message ?? e)) }
 
   console.log(`\n${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)

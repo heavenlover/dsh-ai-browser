@@ -596,7 +596,17 @@ ${line}
 （此段为实时状态；调用 browser_snapshot 可获取详情）` };
 }
 function registerPanelRoutes(ctx) {
-  const ws = ctx.get?.("webServer") ?? ctx.webServer;
+  let ws;
+  try {
+    ws = ctx.get?.("webServer");
+  } catch {
+  }
+  if (ws === void 0) {
+    try {
+      ws = ctx.webServer;
+    } catch {
+    }
+  }
   if (!ws || typeof ws.register !== "function")
     return;
   const handler = async (req, res) => {
@@ -797,7 +807,11 @@ function apply(ctx, config = {}) {
     }
     return { ...assembled, sections };
   });
-  registerPanelRoutes(ctx);
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["webServer"], (hostCtx) => registerPanelRoutes(hostCtx));
+  } else {
+    registerPanelRoutes(ctx);
+  }
   const skills = typeof ctx.get === "function" ? ctx.get("skills") : undefined;
   if (skills?.register) {
     try {
