@@ -2,7 +2,7 @@
 
 > 状态：**已实现（M0–M4 + 优化，v0.1）**。下方第 1–15 节是设计规划（总纲），实现进展 / 运行机制 / 测试 / 安装说明见第 16 节。
 > 目标读者：后续参与实现的开发者 / 模型。接口细节可以调整，但「设计原则」和「安全模型」两条红线不要动。
-> 测试：smoke 15、plugin-smoke 16、m1 33、m2 29、panel-smoke 17、m4 28、m5 19、client-smoke 14（共 171 项，全绿）。
+> 测试：smoke 15、plugin-smoke 20、m1 33、m2 29、panel-smoke 17、m4 28、m5 19、client-smoke 14（共 175 项，全绿）。
 
 ---
 
@@ -522,6 +522,7 @@ ai-browser/
 - **内核崩溃恢复（M4）**：`Kernel` 监听 `browser.on('disconnected')`（浏览器进程被杀/崩溃）→ 清空 `this.browser` 并回调 `SessionManager.onDisconnected`：清空会话表、`kernelRestarts++`、向订阅者推 `session.state {kernelRestarted:true, dropped:true}`。下一次工具调用 `ensure()` 自动重启内核（`launchServer`）、按 sessionId 重建 Context。`daemon.info` 暴露 `kernelAlive`、`kernelRestarts`、`sessions`。动作执行中崩溃会得到错误返回，重试即恢复。
 - **screencast（M3）**：`screencast.start/stop/frame` RPC；`Page.startScreencast`（jpeg q50 960×600）每帧 ack，帧缓存 + WS `page.screencast` 事件。
 - **面板路由（M3，host 侧）**：`GET /ai-browser/panel`（不传 sessionId 回退最近活跃会话）、`/frame`（JPEG，无帧自动开 screencast 并 204；相同 seq 204）、`/timeline`、`POST /cmd`（pause/resume/confirm/switchTab/closeTab/confirmSensitive/screencast）。
+  - **⚠ Cordis 陷阱**：`webServer` 是可选服务，不在 `export const inject` 里。读取未 inject 的服务属性（`ctx.webServer`）会让 Cordis 直接抛 `cannot get property "webServer" without inject`，整个插件 `apply()` 失败被标成「异常」，工具/命令都不会注册。所以用 `ctx.inject(['webServer'], (hostCtx) => registerPanelRoutes(hostCtx))` 等它就绪再挂路由（webServer 晚就绪也不会静默跳过）；`registerPanelRoutes` 里读 `ctx.webServer` 也用 try/catch 兜住（无 `ctx.inject` 时的兜底路径）。`tests/plugin-smoke.ts` 用「读取 webServer 属性就抛错」的假 ctx 回归这一点。
 - **客户端（M3 + Better Sidebar 原生标签）**：`client/client.js` 经 `window.__ModuleLoader__.load` 注册。
   - **原生右侧栏标签**（配合 DSH Better Sidebar / 官方右侧栏）：`ctx.inject(['sidebarRightTabs'], ...)` 调 `sidebarRightTabs.register({ id:'dsh-ai-browser', kind:'ai-browser', priority:'extension', keepMounted:true, patterns:['dsh-resource://ai-browser/**'], title, guide:[{id:'dsh-ai-browser',order:60,title,description,icon}] })`，并向插槽 `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title` 注册主体与标题（key 与 tab id 相同）。guide 卡片出现在右侧栏新标签页（`+`）里，标题芯片有状态点（绿=运行/黄=暂停/红=待确认）。`openSidebarTab(ctx)` 走 `ctx.get('sidebarRight').openTab('ai-browser')`。
   - ~~兜底浮层~~：已移除（`shell.overlay` 小窗会遮住输入框），只保留右侧栏原生标签。

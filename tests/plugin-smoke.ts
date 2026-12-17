@@ -38,7 +38,12 @@ async function main() {
   const promptHooks: Function[] = []
   const disposers: Array<() => void> = []
 
-  const ctx = {
+  // 模拟 Cordis：读取未 declare inject 的服务属性（ctx.webServer）会抛错；
+  // ctx.inject(['webServer'], cb) 记录回调，等测试稍后触发（webServer 晚就绪）。
+  const injectCalls: string[][] = []
+  const injectCallbacks: Array<() => void> = []
+  const routeRegs: any[] = []
+  const ctx: any = {
     effect(fn: () => any) { const d = fn(); if (typeof d === 'function') disposers.push(d) },
     tools: { register(def: any) { registeredTools.set(def.name, def); return () => registeredTools.delete(def.name) } },
     commands: { register(def: any) { registeredCommands.set(def.name, def); return () => registeredCommands.delete(def.name) } },
@@ -46,10 +51,23 @@ async function main() {
       if (name === 'skills') return { register(def: any) { registeredSkills.push(def); return () => {} } }
       return undefined
     },
+    inject(names: string[], cb: (scoped: any) => any) {
+      injectCalls.push(names)
+      if (names.includes('webServer')) {
+        injectCallbacks.push(() => cb({ get: (n: string) => (n === 'webServer' ? { register: (o: any) => { routeRegs.push(o); return () => {} } } : undefined), effect: (fn: any) => fn() }))
+      }
+      return { dispose() {} }
+    },
     on(event: string, fn: Function) { if (event === 'system-prompt/assemble') promptHooks.push(fn) },
     logger: { warn: (m: string) => console.log('  [warn]', m), info: () => {} },
   }
+  Object.defineProperty(ctx, 'webServer', { get() { throw new Error('cannot get property "webServer" without inject') } })
   mod.apply(ctx, { home: join(ROOT, '.data') })
+  check('apply 在未注入 webServer（属性读取抛错）时不抛异常', true)
+  check("用 ctx.inject(['webServer'], ...) 等 webServer 就绪", injectCalls.some((n) => n.includes('webServer')), injectCalls)
+  check('webServer 未就绪前没有注册 /ai-browser 路由', routeRegs.length === 0, routeRegs.length)
+  for (const cb of injectCallbacks) cb()
+  check('webServer 就绪后注册了 /ai-browser 路由（prefix）', routeRegs.length === 1 && routeRegs[0].path === '/ai-browser' && typeof routeRegs[0].handler === 'function', routeRegs.map((r) => r.path))
 
   check("注册了 15 个 browser_* 工具", registeredTools.size === 15, [...registeredTools.keys()])
   check('注册了 /browser 命令', registeredCommands.has('browser'))

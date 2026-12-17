@@ -599,13 +599,11 @@ function registerPanelRoutes(ctx) {
   let ws;
   try {
     ws = ctx.get?.("webServer");
-  } catch {
-  }
-  if (ws === void 0) {
+  } catch {}
+  if (ws === undefined) {
     try {
       ws = ctx.webServer;
-    } catch {
-    }
+    } catch {}
   }
   if (!ws || typeof ws.register !== "function")
     return;

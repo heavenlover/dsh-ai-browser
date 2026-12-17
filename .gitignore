@@ -3,3 +3,4 @@ node_modules/
 .tmp/
 .browsers/
 debug.log
+*.bak-ai-browser-*
