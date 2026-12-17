@@ -16,7 +16,7 @@ import type { PwCdp } from '../kernel/kernel.ts'
 export interface JournalEntry {
   seq: number
   ts: number
-  kind: 'navigate' | 'dialog' | 'download' | 'console' | 'exception' | 'network' | 'dom' | 'action'
+  kind: 'navigate' | 'dialog' | 'download' | 'console' | 'exception' | 'network' | 'dom' | 'action' | 'human'
   text: string
 }
 

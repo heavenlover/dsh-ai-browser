@@ -1,6 +1,6 @@
 ---
 name: ai-browser
-description: 使用 dsh-ai-browser 的工具（browser_open / browser_snapshot / browser_act / browser_read / browser_shot / browser_tabs / browser_pause）完成网页任务：先观察再动作，批量操作，动作后看 diff。
+description: 使用 dsh-ai-browser 的工具（browser_open / browser_snapshot / browser_act / browser_read / browser_shot / browser_tabs / browser_handoff / browser_pause）完成网页任务：先观察再动作，批量操作，动作后看 diff；验证码/登录需要人时用 browser_handoff 交给用户在面板里直接操作。
 whenToUse: 当用户要求打开网页、在网站上搜索/查询、填写表单、点击链接、读取网页内容、截图某个页面时需要。
 ---
 
@@ -61,7 +61,11 @@ step 类型：
 - **新标签页**：`browser_tabs({ op: "list" | "new" | "close" | "switch", tab? })`。
 - **要正文**：`browser_read`（article / text / links / tables）。
 - **要视觉确认**：`browser_shot` 截图到文件。
-- **需要用户动手**（验证码、登录风控）：工具会返回 `NEEDS_HUMAN`，调用 `browser_pause`，请用户在浏览器窗口里接管，完成后 `browser_resume`。
+- **需要用户动手**（验证码、登录风控、扫码、短信验证码）：优先调用 `browser_handoff({ reason, note?, timeout_ms? })`。它会暂停 AI 动作、在右侧「AI 浏览器」面板显示醒目的「AI 请求你接管」横幅，用户可直接在画面里点击/输入/滚动（面板已将鼠标键盘转发给页面），完成后点「已完成，继续」并可选填备注；工具返回 `{ resumed, note, elapsedMs }`。
+  - 醒来后先 `browser_snapshot` 重新观察（页面可能已变化），再用 `browser_events`（kind=human）看人类操作摘要（只记「点击×N / 输入 N 字符 / 导航到 URL」，不记明文）。
+  - 如果只是用户想自己先操作：`browser_pause({ resume: false })` 暂停；用户完成后会点面板「恢复」或告诉你，你再用 `browser_pause({ resume: true, note: "用户已登录" })` 附上备注恢复。
+  - 快照状态头里若出现 `needs_human:密码框/验证码/人机验证/验证提示文案`，说明页面很可能需要人处理，可直接考虑 `browser_handoff`（但不强制：有时密码框只是注册表单的一部分）。
+  - 永远不要尝试绕过验证码。
 
 ## 不要做的事
 

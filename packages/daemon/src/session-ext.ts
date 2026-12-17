@@ -5,6 +5,13 @@
 import { join } from 'node:path'
 import { BrowserError, ErrorCodes } from '@dsh-ai-browser/protocol'
 import type { TabId } from '@dsh-ai-browser/protocol'
+
+/** 面板导航只允许 http/https（file:/chrome:/javascript: 等一律拒结）。 */
+function assertHttpUrl(url: string): void {
+  let u: URL
+  try { u = new URL(url) } catch { throw new BrowserError(ErrorCodes.BAD_PARAMS, `不是合法的 URL：${url}`) }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `只允许 http/https，拒结 ${u.protocol}`)
+}
 import { paths, ensureDir } from './util/paths.ts'
 import { collectPageModel } from './model/snapshot.ts'
 import { FIND_BY_INDEX_FN, type RefEntry } from './model/inject.ts'
@@ -240,24 +247,27 @@ export function installSessionExt(SessionManager: any): void {
   proto.screencastStart = async function (sessionId: string, tabId?: string) {
     const s = await this.ensure(sessionId)
     const tab = this.tab(s, tabId)
-    await tab.screencastCtl.acquire()
+    // 幂等：已开就不重开、不涨 refCount（旧实现每次轮询都 acquire，导致 refCount 泄漏、永不停止）
+    await tab.screencastCtl.ensureStarted()
     return tab
   }
 
   proto.screencastStop = async function (sessionId: string, tabId?: string) {
     const s = await this.ensure(sessionId)
     const tab = this.tab(s, tabId)
+    tab.screencast.refCount = 0
     await tab.screencastCtl.release()
     return tab
   }
 
   proto.screencastFrame = function (sessionId: string, tabId?: string) {
     const s = this.sessions.get(sessionId)
-    if (!s) return { frame: null }
+    if (!s) return { frame: null, absent: true }
     let tab
-    try { tab = this.tab(s, tabId) } catch { return { frame: null } }
+    try { tab = this.tab(s, tabId) } catch { return { frame: null, absent: true } }
+    if (tab.screencast) tab.screencast.lastPollAt = Date.now()
     const f = tab.screencast.frame
-    return f ? { frame: f } : { frame: null, active: tab.screencast.active, seq: tab.screencast.seq }
+    return f ? { frame: f, active: tab.screencast.active, seq: tab.screencast.seq, lastError: tab.screencast.lastError } : { frame: null, active: tab.screencast.active, seq: tab.screencast.seq, lastError: tab.screencast.lastError }
   }
 
   proto.timeline = function (sessionId: string, since = 0, limit = 50) {
@@ -266,7 +276,7 @@ export function installSessionExt(SessionManager: any): void {
     const items: any[] = []
     for (const t of s.tabs) {
       for (const e of t.journal.entries) {
-        if (e.seq > since && (e.kind === 'action' || e.kind === 'navigate' || e.kind === 'dialog' || e.kind === 'download' || e.kind === 'exception' || e.kind === 'console')) {
+        if (e.seq > since && (e.kind === 'action' || e.kind === 'navigate' || e.kind === 'dialog' || e.kind === 'download' || e.kind === 'exception' || e.kind === 'console' || e.kind === 'human')) {
           items.push({ seq: e.seq, ts: e.ts, kind: e.kind, text: e.text, tab: t.id })
         }
       }
@@ -278,7 +288,7 @@ export function installSessionExt(SessionManager: any): void {
   }
 
   proto.panelState = function (sessionId: string) {
-    // 面板（shell.overlay）拿不到 DSH 会话 id：不传时回退到“最近活跃的会话”
+    // 面板拿不到 DSH 会话 id 时：不传就回退到“最近活跃的会话”
     if (!sessionId) {
       let best: any
       for (const x of this.sessions.values()) if (!best || x.lastUsedAt > best.lastUsedAt) best = x
@@ -287,21 +297,182 @@ export function installSessionExt(SessionManager: any): void {
     }
     const s = this.sessions.get(sessionId)
     if (!s) return { exists: false }
+    const active = s.activeTab
+    let viewport: { width: number; height: number } = { width: 1280, height: 800 }
+    try {
+      const vp = (active?.page as any)?.viewportSize?.()
+      if (vp && vp.width > 0 && vp.height > 0) viewport = { width: vp.width, height: vp.height }
+    } catch { /* ignore */ }
     const tabs = s.tabs.map((t: any) => ({
       id: t.id, url: t.page.url(), title: (t.page as any)._lastTitle ?? '', active: t === s.activeTab,
-      screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height },
+      screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height, lastError: t.screencast.lastError },
     }))
     const timeline = this.timeline(sessionId, 0, 30).items
+    const pendingConfirms = [...s.pendingConfirms.values()].map((c: any) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt }))
+    let status = 'idle'
+    if (s.paused) status = s.handoff ? 'handoff' : 'paused'
+    else if (pendingConfirms.length) status = 'confirm'
+    else if (!tabs.length) status = 'no-tabs'
     return {
       exists: true,
       sessionId,
       paused: s.paused,
       toolCalls: s.toolCalls,
+      humanActions: s.humanActions ?? 0,
       activeTab: s.activeTab?.id,
       tabs,
-      pendingConfirms: [...s.pendingConfirms.values()].map((c: any) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt })),
+      viewport,
+      screencast: active ? { active: active.screencast.active, seq: active.screencast.seq, lastError: active.screencast.lastError, ts: active.screencast.frame?.ts } : { active: false, seq: 0 },
+      status,
+      handoff: s.handoff ? { requestId: s.handoff.requestId, reason: s.handoff.reason, note: s.handoff.note, createdAt: s.handoff.createdAt, deadlineAt: s.handoff.deadlineAt } : null,
+      pendingConfirms,
       policy: s.policy,
       timeline,
+      lastClosedAt: (s as any).lastClosedAt,
+      kernelRestarts: this.kernelRestarts ?? 0,
     }
   }
+
+  // ---------- 人类接管输入（不拦暂停、不走确认闸门、不计 toolCalls） ----------
+
+  /** 把面板转发的原始输入事件转成 CDP 输入事件（真实鼠标/键盘/滚轮/文本）。 */
+  proto.input = async function (sessionId: string, opts: { tab?: TabId; events?: any[] }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const MODS = { alt: 1, ctrl: 2, meta: 4, shift: 8 }
+    const mask = (m: any) => (Array.isArray(m) ? m : []).reduce((a: number, k: string) => a | (MODS[k as keyof typeof MODS] ?? 0), 0)
+    const BTN = { none: 0, left: 1, middle: 2, right: 3, back: 4, forward: 5 } as Record<string, number>
+    const events = Array.isArray(opts.events) ? opts.events.slice(0, 200) : []
+    let handled = 0
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue
+      if (ev.type === 'mouse') {
+        const x = Math.max(0, Number(ev.x) || 0), y = Math.max(0, Number(ev.y) || 0)
+        const button = String(ev.button ?? 'left')
+        const buttons = Number(ev.buttons ?? 0)
+        await tab.cdp.send('Input.dispatchMouseEvent' as any, {
+          type: ev.action === 'move' ? 'mouseMoved' : ev.action === 'up' ? 'mouseReleased' : ev.action === 'wheel' ? 'mouseWheel' : 'mousePressed',
+          x, y, button, buttons, clickCount: Number(ev.clickCount ?? 1), modifiers: mask(ev.modifiers),
+          ...(ev.action === 'wheel' ? { deltaX: Number(ev.dx ?? 0), deltaY: Number(ev.dy ?? 0) } : {}),
+        } as any)
+        handled++
+      } else if (ev.type === 'key') {
+        const down = ev.action !== 'up'
+        const keyCode = String(ev.key ?? '')
+        const code = String(ev.code ?? '')
+        const vk = Number(ev.windowsVirtualKeyCode ?? ev.vk ?? 0) || keyToVk(keyCode)
+        await tab.cdp.send('Input.dispatchKeyEvent' as any, {
+          type: down ? 'keyDown' : 'keyUp', key: keyCode, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+          text: down && ev.text ? String(ev.text) : undefined, unmodifiedText: down && ev.text ? String(ev.text) : undefined,
+          modifiers: mask(ev.modifiers), autoRepeat: !!ev.repeat, location: 0, isKeypad: false,
+        } as any)
+        handled++
+      } else if (ev.type === 'text') {
+        const text = String(ev.text ?? '')
+        if (text) { await tab.cdp.send('Input.insertText' as any, { text } as any); handled++ }
+      }
+    }
+    s.humanActions = (s.humanActions ?? 0) + handled
+    if (handled) tab.journal.push('human', summarizeHumanInput(events))
+    this.pushEvent?.({ event: 'page.human', params: { sessionId, tab: tab.id, count: handled, ts: Date.now() } })
+    return { ok: true, handled }
+  }
+
+  // ---------- 导航（人类从面板地址栏/按钮操作，暂停时也允许） ----------
+
+  proto.nav = async function (sessionId: string, opts: { tab?: TabId; op: 'goto' | 'back' | 'forward' | 'reload'; url?: string }) {
+    const s = await this.ensure(sessionId)
+    const tab = this.tab(s, opts.tab)
+    const before = tab.page.url()
+    if (opts.op === 'goto') {
+      const url = normalizePanelUrl(String(opts.url ?? ''))
+      assertHttpUrl(url)
+      await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
+    } else if (opts.op === 'back') await tab.page.goBack({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => null)
+    else if (opts.op === 'forward') await tab.page.goForward({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => null)
+    else await tab.page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => null)
+    const after = tab.page.url()
+    tab.journal.push('human', `human: 导航 ${before} → ${after}`)
+    s.humanActions = (s.humanActions ?? 0) + 1
+    tab.snapshot = undefined
+    return { ok: true, url: after, title: await tab.page.title().catch(() => '') }
+  }
+
+  // ---------- 用户接管（browser_handoff）：暂停并等用户点「继续」 ----------
+
+  proto.handoff = async function (sessionId: string, opts: { reason?: string; note?: string; timeoutMs?: number }) {
+    const s = await this.ensure(sessionId)
+    const reason = String(opts.reason ?? '需要你接管浏览器').slice(0, 300)
+    const note = String(opts.note ?? '').slice(0, 1000)
+    // 已有挂起的接管：先结束旧的（以超时方式），再挂新的
+    if (s.handoff) this.settleHandoff(s, { resumed: false, timedOut: true })
+    const requestId = Math.random().toString(36).slice(2, 10)
+    const timeoutMs = Math.max(500, Math.min(Number(opts.timeoutMs ?? 300000) || 300000, 3600000))
+    s.paused = true
+    this.pushEvent?.({ event: 'session.state', params: { sessionId, paused: true } })
+    const result: { resumed: boolean; note?: string; elapsedMs: number; timedOut?: boolean } = await new Promise((resolve) => {
+      const h: Handoff = {
+        requestId, reason, note, createdAt: Date.now(), deadlineAt: Date.now() + timeoutMs,
+        resolve,
+      }
+      h.timer = setTimeout(() => { this.settleHandoff(s, { resumed: false, timedOut: true }) }, timeoutMs)
+      s.handoff = h
+      this.pushEvent?.({ event: 'session.handoff', params: { sessionId, requestId, reason, note, deadlineAt: h.deadlineAt } })
+    })
+    s.paused = false
+    if (result.resumed) s.resumeNote = { note: result.note ?? '', elapsedMs: result.elapsedMs, ts: Date.now() }
+    this.pushEvent?.({ event: 'session.state', params: { sessionId, paused: false } })
+    if (result.note) return { ...result, note: result.note }
+    return result
+  }
+
+  proto.consumeResumeNote = function (sessionId: string) {
+    const s = this.sessions.get(sessionId)
+    const n = s?.resumeNote
+    if (s) s.resumeNote = undefined
+    return n ?? null
+  }
+}
+
+function summarizeHumanInput(events: any[]): string {
+  const kinds = new Map<string, number>()
+  let chars = 0
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue
+    if (ev.type === 'text') chars += String(ev.text ?? '').length
+    else if (ev.type === 'key') { if (ev.action !== 'up') kinds.set('key', (kinds.get('key') ?? 0) + 1) }
+    else if (ev.type === 'mouse') { if (ev.action === 'wheel') kinds.set('wheel', (kinds.get('wheel') ?? 0) + 1); else if (ev.action === 'down' || ev.action === 'up') kinds.set('mouse', (kinds.get('mouse') ?? 0) + 1) }
+  }
+  const parts: string[] = []
+  if (kinds.get('mouse')) parts.push(`点击/拖动×${kinds.get('mouse')}`)
+  if (kinds.get('wheel')) parts.push(`滚轮×${kinds.get('wheel')}`)
+  if (kinds.get('key')) parts.push(`按键×${kinds.get('key')}`)
+  if (chars) parts.push(`输入 ${chars} 字符`)
+  return `human: ${parts.join('，') || '输入'}（不记录明文）`
+}
+
+/** 面板地址栏输入：无协议时补 https://（localhost/IP 补 http://）；只允许 http/https。 */
+function normalizePanelUrl(raw: string): string {
+  let u = raw.trim()
+  if (!u) throw new BrowserError(ErrorCodes.BAD_PARAMS, 'URL 为空')
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) {
+    const isLocal = /^(localhost|127\.0\.0\.1|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u)
+    u = (isLocal ? 'http://' : 'https://') + u
+  }
+  return u
+}
+
+/** 键盘修饰键 windowsVirtualKeyCode 兜底（CDP 需要它才能触发快捷键）。 */
+function keyToVk(key: string): number {
+  if (key.length === 1) {
+    const c = key.toUpperCase().charCodeAt(0)
+    if (c >= 48 && c <= 90) return c
+  }
+  const map: Record<string, number> = {
+    Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ' ': 32, Space: 32,
+    ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+    Shift: 16, Control: 17, Alt: 18, Meta: 91,
+    F1: 112, F2: 113, F3: 114, F4: 115, F5: 116, F6: 117, F7: 118, F8: 119, F9: 120, F10: 121, F11: 122, F12: 123,
+  }
+  return map[key] ?? 0
 }

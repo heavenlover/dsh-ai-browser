@@ -28,6 +28,9 @@ function makeReact() {
     useState(init: any) { return [typeof init === 'function' ? init() : init, () => {}] },
     useRef(init: any) { return { current: init } },
     useEffect() {},
+    useCallback(fn: any) { return fn },
+    useMemo(fn: any) { return fn() },
+    Fragment: 'Fragment',
   }
   return React
 }

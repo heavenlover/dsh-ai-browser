@@ -11,7 +11,7 @@ import type { Kernel, PwCdp, PwContext, PwPage } from './kernel/kernel.ts'
 import { buildModel, buildStatusLine, collectPageModel, takeSnapshot, takeSnapshotWithElements, toProtocolSnapshot, type ModelElement, type SnapshotState } from './model/snapshot.ts'
 import { performStep } from './act/steps.ts'
 import { attachTabEvents, createJournal, createNetState, formatNet, setBlockPattern, type Journal, type NetState } from './journal.ts'
-import { createScreencast, installScreencast, type ScreencastState } from './screencast.ts'
+import { createScreencast, installScreencast, type ScreencastCtl, type ScreencastState } from './screencast.ts'
 import { assertUrlAllowed, checkSensitive, defaultPolicy, type ConfirmableAction, type PolicyConfig } from './policy.ts'
 import { randomBytes } from 'node:crypto'
 
@@ -32,7 +32,9 @@ export interface Tab {
   net: NetState
   /** 实时画面（按需开启） */
   screencast: ScreencastState
-  screencastCtl: { acquire: () => Promise<void>; release: () => Promise<void> }
+  screencastCtl: ScreencastCtl
+  /** 最近一次被关闭的时间（面板用来提示/清理）。 */
+  closedAt?: number
 }
 
 export interface PendingConfirm {
@@ -43,6 +45,16 @@ export interface PendingConfirm {
   rule: string
   createdAt: number
   resolve: (approved: boolean) => void
+}
+
+export interface Handoff {
+  requestId: string
+  reason: string
+  note: string
+  createdAt: number
+  deadlineAt?: number
+  resolve: (r: { resumed: boolean; note?: string; elapsedMs: number; timedOut?: boolean }) => void
+  timer?: any
 }
 
 export interface Session {
@@ -58,6 +70,12 @@ export interface Session {
   policy: PolicyConfig
   /** 待用户确认的动作（browser_confirm / 面板 / /browser confirm 回应）。 */
   pendingConfirms: Map<string, PendingConfirm>
+  /** 用户接管请求（browser_handoff 挂起在这里；用户 resume 后 resolve）。 */
+  handoff?: Handoff
+  /** 用户上次接管恢复时留下的备注（下次状态头/工具结果带给 AI，读后清除）。 */
+  resumeNote?: { note: string; elapsedMs: number; ts: number }
+  /** 人工接管操作计数（不算 AI 的 toolCalls）。 */
+  humanActions: number
 }
 
 export class SessionManager {
@@ -120,6 +138,7 @@ export class SessionManager {
       tabCounter: 0,
       policy: defaultPolicy(),
       pendingConfirms: new Map(),
+      humanActions: 0,
     }
     this.sessions.set(sessionId, s)
     return s
@@ -129,12 +148,29 @@ export class SessionManager {
     const s = this.sessions.get(sessionId)
     if (!s) return false
     this.sessions.delete(sessionId)
+    // 释放挂起的确认与接管请求，避免 Agent 一侧永远挂着
+    for (const [id, p] of s.pendingConfirms) {
+      try { p.resolve(false) } catch { /* ignore */ }
+      s.pendingConfirms.delete(id)
+    }
+    this.settleHandoff(s, { resumed: false })
+    for (const t of s.tabs) { try { t.screencastCtl.release() } catch { /* ignore */ } }
     try {
       await s.context.close()
     } catch {
       /* ignore */
     }
     return true
+  }
+
+  /** 结束挂起的接管请求（用户点恢复 / 面板 resume / 会话关闭 / 超时）。 */
+  settleHandoff(s: Session, r: { resumed: boolean; note?: string; timedOut?: boolean }): void {
+    const h = s.handoff
+    if (!h) return
+    s.handoff = undefined
+    if (h.timer) clearTimeout(h.timer)
+    const elapsedMs = Date.now() - h.createdAt
+    try { h.resolve({ resumed: r.resumed, note: r.note, elapsedMs, timedOut: r.timedOut }) } catch { /* ignore */ }
   }
 
   private titleOf(t: Tab): string {
@@ -157,10 +193,17 @@ export class SessionManager {
     const tab: Tab = {
       id, page, cdp, journal: createJournal(), net: createNetState(),
       screencast: sc,
-      screencastCtl: { acquire: async () => {}, release: async () => {} },
+      screencastCtl: { acquire: async () => {}, release: async () => {}, ensureStarted: async () => {}, isActive: () => false },
     }
     tab.screencastCtl = installScreencast(sc, cdp, (frame) => {
       this.pushEvent?.({ event: 'page.screencast', params: { sessionId: s.sessionId, tab: tab.id, data: frame.data, mime: frame.mime, ts: frame.ts, seq: frame.seq, width: frame.width, height: frame.height } })
+    })
+    page.on('close', () => {
+      // 标签页被关闭（tabs.close 或页面自己关闭）：停掉 screencast 并记录关闭时间
+      tab.closedAt = Date.now()
+      sc.active = false
+      sc.frame = undefined
+      sc.refCount = 0
     })
     attachTabEvents({ ...tab, onNavigate: () => { tab.snapshot = undefined } } as any, cdp)
     // 网络观测：主 frame 与其 child frames 都需要 Network 域（Network.enable 作用于整个页面目标的会话）
@@ -563,6 +606,10 @@ export class SessionManager {
       const t = this.tab(s, arg?.tab)
       s.tabs = s.tabs.filter((x) => x !== t)
       if (s.activeTab === t) s.activeTab = s.tabs[s.tabs.length - 1]
+      t.closedAt = Date.now()
+      try { t.screencastCtl.release() } catch { /* ignore */ }
+      t.screencast.frame = undefined
+      t.screencast.refCount = 0
       try { await t.page.close() } catch { /* ignore */ }
     } else if (op === 'switch') {
       const t = this.tab(s, arg?.tab)
@@ -572,10 +619,12 @@ export class SessionManager {
     return this.info(s).tabs
   }
 
-  async setPaused(sessionId: string, paused: boolean): Promise<void> {
+  async setPaused(sessionId: string, paused: boolean, note?: string): Promise<void> {
     const s = await this.ensure(sessionId)
     s.paused = paused
-    this.pushEvent?.({ event: 'session.state', params: { sessionId, paused } })
+    if (note) s.resumeNote = { note: String(note), elapsedMs: s.handoff ? Date.now() - s.handoff.createdAt : 0, ts: Date.now() }
+    if (!paused) this.settleHandoff(s, { resumed: true, note: note ? String(note) : undefined })
+    this.pushEvent?.({ event: 'session.state', params: { sessionId, paused, ...(note ? { note: String(note) } : {}) } })
   }
 
   /** 状态行（给 system-prompt 动态段用）。 */
@@ -589,7 +638,12 @@ export class SessionManager {
       url = tab?.page.url()
       title = tab ? await tab.page.title() : undefined
     } catch { /* ignore */ }
-    return [url, title ? JSON.stringify(title) : '', `标签 ${s.tabs.length}`, s.paused ? '已暂停' : ''].filter(Boolean).join(' · ')
+    return [
+      url, title ? JSON.stringify(title) : '', `标签 ${s.tabs.length}`,
+      s.paused ? '已暂停' : '',
+      s.handoff ? `等待用户接管：${s.handoff.reason}` : '',
+      s.resumeNote ? `用户已接管并恢复（${s.resumeNote.elapsedMs}ms${s.resumeNote.note ? `，备注：${s.resumeNote.note}` : ''}）` : '',
+    ].filter(Boolean).join(' · ')
   }
 
   async closeAll(): Promise<void> {

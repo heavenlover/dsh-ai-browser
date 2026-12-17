@@ -357,7 +357,30 @@ export async function buildStatusLine(page: PwPage, extra: { paused?: boolean; t
   if (ready && ready !== 'complete') bits.push(`加载中(${ready})`)
   if (extra.tabs !== undefined) bits.push(`标签 ${extra.tabs}`)
   if (extra.paused) bits.push('已暂停')
+  // 轻量启发式：页面看起来需要人类（验证码/滑块/人机验证/密码框）→ 提示 AI 考虑 browser_handoff
+  try {
+    const hint = await page.evaluate(detectHumanHint).then((v: any) => String(v ?? '')).catch(() => '')
+    if (hint) bits.push(`needs_human:${hint}（可 browser_handoff 请用户接管）`)
+  } catch { /* ignore */ }
   return bits.filter(Boolean).join(' · ')
+}
+
+/** 在页面主世界里运行：检测“需要人类”的轻量信号（只看可见/存在的元素与少量文案）。 */
+function detectHumanHint(): string {
+  try {
+    const has = (sel: string) => !!document.querySelector(sel)
+    if (document.querySelector('input[type="password"]:not([disabled])')) return '密码框'
+    for (const f of Array.from(document.querySelectorAll('iframe'))) {
+      const s = (f.getAttribute('src') || '') + ' ' + (f.getAttribute('title') || '')
+      if (/captcha|recaptcha|hcaptcha|turnstile|challenge|验证/i.test(s)) return '验证组件'
+    }
+    if (has('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="captcha" i], input[name*="verify" i], input[name*="vcode" i], input[id*="captcha" i]')) return '验证码输入框'
+    if (has('[class*="captcha" i], [id*="captcha" i], [class*="verify-slider" i], [class*="geetest" i], [class*="nc_wrapper" i], [class*="slide-verify" i]')) return '验证码/滑块'
+    if (has('[class*="turnstile" i], [class*="cf-challenge" i], [class*="challenge-form" i]')) return '人机验证'
+    const t = (document.body && document.body.innerText ? document.body.innerText : '').slice(0, 20000)
+    if (/(人机验证|安全验证|滑块验证|请完成验证|输入验证码|短信验证码|扫码登录|二维码已过期|拖动滑块|Verify you are human|Complete the CAPTCHA|I'm not a robot|安全验证|验证你的身份)/i.test(t)) return '验证提示文案'
+  } catch { /* ignore */ }
+  return ''
 }
 
 /** 采集整个页面的模型（所有 frame）。 */

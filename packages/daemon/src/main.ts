@@ -39,7 +39,7 @@ function summarize(result: any): string {
   return bits.join(' ').slice(0, 300)
 }
 
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
 
 interface RpcRequest {
   id?: string | number
@@ -238,9 +238,11 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     case 'session.pause':
       await manager.setPaused(p.sessionId, true)
       return { paused: true }
-    case 'session.resume':
-      await manager.setPaused(p.sessionId, false)
-      return { paused: false }
+    case 'session.resume': {
+      const note = p.note !== undefined ? String(p.note) : undefined
+      await manager.setPaused(p.sessionId, false, note)
+      return { paused: false, ...(note ? { note } : {}) }
+    }
     case 'session.stateLine':
       return { line: await manager.stateLine(p.sessionId) }
     case 'session.snapshot': {
@@ -343,6 +345,19 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     }
     case 'panel.state': {
       return manager.panelState(p.sessionId)
+    }
+    case 'page.input': {
+      return await (manager as any).input(p.sessionId, { tab: p.tab, events: p.events })
+    }
+    case 'page.nav': {
+      return await (manager as any).nav(p.sessionId, { tab: p.tab, op: p.op, url: p.url })
+    }
+    case 'page.handoff': {
+      // 长等待（默认 300s）：取消/客户端断开不应丢掉挂起状态，由超时或 resume 收尾
+      return await (manager as any).handoff(p.sessionId, { reason: p.reason, note: p.note, timeoutMs: p.timeoutMs })
+    }
+    case 'session.consumeResumeNote': {
+      return { note: (manager as any).consumeResumeNote(p.sessionId) }
     }
     case 'tabs.list':
       return manager.tabs(p.sessionId, 'list')

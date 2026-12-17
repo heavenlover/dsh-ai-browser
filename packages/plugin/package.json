@@ -1,6 +1,6 @@
 {
   "name": "dsh-ai-browser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI 专用浏览器（给 DeepSeek Harness 的 Agent 用）：开源 Chromium 内核 + 语义页面模型 + 浏览器工具。",
   "icon": "assets/logo.svg",
   "type": "module",

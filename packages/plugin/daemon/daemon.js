@@ -3649,7 +3649,34 @@ async function buildStatusLine(page, extra = {}) {
     bits.push(`标签 ${extra.tabs}`);
   if (extra.paused)
     bits.push("已暂停");
+  try {
+    const hint = await page.evaluate(detectHumanHint).then((v) => String(v ?? "")).catch(() => "");
+    if (hint)
+      bits.push(`needs_human:${hint}（可 browser_handoff 请用户接管）`);
+  } catch {}
   return bits.filter(Boolean).join(" · ");
+}
+function detectHumanHint() {
+  try {
+    const has = (sel) => !!document.querySelector(sel);
+    if (document.querySelector('input[type="password"]:not([disabled])'))
+      return "密码框";
+    for (const f of Array.from(document.querySelectorAll("iframe"))) {
+      const s = (f.getAttribute("src") || "") + " " + (f.getAttribute("title") || "");
+      if (/captcha|recaptcha|hcaptcha|turnstile|challenge|验证/i.test(s))
+        return "验证组件";
+    }
+    if (has('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="captcha" i], input[name*="verify" i], input[name*="vcode" i], input[id*="captcha" i]'))
+      return "验证码输入框";
+    if (has('[class*="captcha" i], [id*="captcha" i], [class*="verify-slider" i], [class*="geetest" i], [class*="nc_wrapper" i], [class*="slide-verify" i]'))
+      return "验证码/滑块";
+    if (has('[class*="turnstile" i], [class*="cf-challenge" i], [class*="challenge-form" i]'))
+      return "人机验证";
+    const t = (document.body && document.body.innerText ? document.body.innerText : "").slice(0, 20000);
+    if (/(人机验证|安全验证|滑块验证|请完成验证|输入验证码|短信验证码|扫码登录|二维码已过期|拖动滑块|Verify you are human|Complete the CAPTCHA|I'm not a robot|安全验证|验证你的身份)/i.test(t))
+      return "验证提示文案";
+  } catch {}
+  return "";
 }
 async function collectPageModel(ctx, opts = {}) {
   const frames = await getFrames(ctx.cdp);
@@ -4697,13 +4724,26 @@ function installScreencast(state, cdp, onFrame) {
       onFrame?.(frame);
     } catch {}
   });
-  const start = async () => {
+  let starting;
+  const start = async (force = false) => {
+    if (starting)
+      return starting;
+    if (state.active && !force)
+      return;
+    starting = (async () => {
+      try {
+        await cdp.send("Page.startScreencast", { format: "jpeg", quality: 55, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 });
+        state.active = true;
+        state.lastError = undefined;
+      } catch (e) {
+        state.active = false;
+        state.lastError = String(e?.message ?? e);
+      }
+    })();
     try {
-      await cdp.send("Page.startScreencast", { format: "jpeg", quality: 50, maxWidth: 960, maxHeight: 600, everyNthFrame: 1 });
-      state.active = true;
-      state.lastError = undefined;
-    } catch (e) {
-      state.lastError = String(e?.message ?? e);
+      await starting;
+    } finally {
+      starting = undefined;
     }
   };
   const stop = async () => {
@@ -4715,14 +4755,17 @@ function installScreencast(state, cdp, onFrame) {
   return {
     async acquire() {
       state.refCount++;
-      if (state.refCount === 1)
-        await start();
+      await start();
     },
     async release() {
       state.refCount = Math.max(0, state.refCount - 1);
       if (state.refCount === 0)
         await stop();
-    }
+    },
+    async ensureStarted(force = false) {
+      await start(force);
+    },
+    isActive: () => state.active
   };
 }
 
@@ -4824,6 +4867,16 @@ function findInElements(elements, query, limit = 10) {
 }
 
 // packages/daemon/src/session-ext.ts
+function assertHttpUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new BrowserError(ErrorCodes.BAD_PARAMS, `不是合法的 URL：${url}`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:")
+    throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `只允许 http/https，拒结 ${u.protocol}`);
+}
 function sleep2(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -5051,27 +5104,30 @@ function installSessionExt(SessionManager) {
   proto.screencastStart = async function(sessionId, tabId) {
     const s = await this.ensure(sessionId);
     const tab = this.tab(s, tabId);
-    await tab.screencastCtl.acquire();
+    await tab.screencastCtl.ensureStarted();
     return tab;
   };
   proto.screencastStop = async function(sessionId, tabId) {
     const s = await this.ensure(sessionId);
     const tab = this.tab(s, tabId);
+    tab.screencast.refCount = 0;
     await tab.screencastCtl.release();
     return tab;
   };
   proto.screencastFrame = function(sessionId, tabId) {
     const s = this.sessions.get(sessionId);
     if (!s)
-      return { frame: null };
+      return { frame: null, absent: true };
     let tab;
     try {
       tab = this.tab(s, tabId);
     } catch {
-      return { frame: null };
+      return { frame: null, absent: true };
     }
+    if (tab.screencast)
+      tab.screencast.lastPollAt = Date.now();
     const f = tab.screencast.frame;
-    return f ? { frame: f } : { frame: null, active: tab.screencast.active, seq: tab.screencast.seq };
+    return f ? { frame: f, active: tab.screencast.active, seq: tab.screencast.seq, lastError: tab.screencast.lastError } : { frame: null, active: tab.screencast.active, seq: tab.screencast.seq, lastError: tab.screencast.lastError };
   };
   proto.timeline = function(sessionId, since = 0, limit = 50) {
     const s = this.sessions.get(sessionId);
@@ -5080,7 +5136,7 @@ function installSessionExt(SessionManager) {
     const items = [];
     for (const t of s.tabs) {
       for (const e of t.journal.entries) {
-        if (e.seq > since && (e.kind === "action" || e.kind === "navigate" || e.kind === "dialog" || e.kind === "download" || e.kind === "exception" || e.kind === "console")) {
+        if (e.seq > since && (e.kind === "action" || e.kind === "navigate" || e.kind === "dialog" || e.kind === "download" || e.kind === "exception" || e.kind === "console" || e.kind === "human")) {
           items.push({ seq: e.seq, ts: e.ts, kind: e.kind, text: e.text, tab: t.id });
         }
       }
@@ -5103,26 +5159,247 @@ function installSessionExt(SessionManager) {
     const s = this.sessions.get(sessionId);
     if (!s)
       return { exists: false };
+    const active = s.activeTab;
+    let viewport = { width: 1280, height: 800 };
+    try {
+      const vp = active?.page?.viewportSize?.();
+      if (vp && vp.width > 0 && vp.height > 0)
+        viewport = { width: vp.width, height: vp.height };
+    } catch {}
     const tabs = s.tabs.map((t) => ({
       id: t.id,
       url: t.page.url(),
       title: t.page._lastTitle ?? "",
       active: t === s.activeTab,
-      screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height }
+      screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height, lastError: t.screencast.lastError }
     }));
     const timeline = this.timeline(sessionId, 0, 30).items;
+    const pendingConfirms = [...s.pendingConfirms.values()].map((c) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt }));
+    let status = "idle";
+    if (s.paused)
+      status = s.handoff ? "handoff" : "paused";
+    else if (pendingConfirms.length)
+      status = "confirm";
+    else if (!tabs.length)
+      status = "no-tabs";
     return {
       exists: true,
       sessionId,
       paused: s.paused,
       toolCalls: s.toolCalls,
+      humanActions: s.humanActions ?? 0,
       activeTab: s.activeTab?.id,
       tabs,
-      pendingConfirms: [...s.pendingConfirms.values()].map((c) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt })),
+      viewport,
+      screencast: active ? { active: active.screencast.active, seq: active.screencast.seq, lastError: active.screencast.lastError, ts: active.screencast.frame?.ts } : { active: false, seq: 0 },
+      status,
+      handoff: s.handoff ? { requestId: s.handoff.requestId, reason: s.handoff.reason, note: s.handoff.note, createdAt: s.handoff.createdAt, deadlineAt: s.handoff.deadlineAt } : null,
+      pendingConfirms,
       policy: s.policy,
-      timeline
+      timeline,
+      lastClosedAt: s.lastClosedAt,
+      kernelRestarts: this.kernelRestarts ?? 0
     };
   };
+  proto.input = async function(sessionId, opts) {
+    const s = await this.ensure(sessionId);
+    const tab = this.tab(s, opts.tab);
+    const MODS = { alt: 1, ctrl: 2, meta: 4, shift: 8 };
+    const mask = (m) => (Array.isArray(m) ? m : []).reduce((a, k) => a | (MODS[k] ?? 0), 0);
+    const BTN = { none: 0, left: 1, middle: 2, right: 3, back: 4, forward: 5 };
+    const events = Array.isArray(opts.events) ? opts.events.slice(0, 200) : [];
+    let handled = 0;
+    for (const ev of events) {
+      if (!ev || typeof ev !== "object")
+        continue;
+      if (ev.type === "mouse") {
+        const x = Math.max(0, Number(ev.x) || 0), y = Math.max(0, Number(ev.y) || 0);
+        const button = String(ev.button ?? "left");
+        const buttons = Number(ev.buttons ?? 0);
+        await tab.cdp.send("Input.dispatchMouseEvent", {
+          type: ev.action === "move" ? "mouseMoved" : ev.action === "up" ? "mouseReleased" : ev.action === "wheel" ? "mouseWheel" : "mousePressed",
+          x,
+          y,
+          button,
+          buttons,
+          clickCount: Number(ev.clickCount ?? 1),
+          modifiers: mask(ev.modifiers),
+          ...ev.action === "wheel" ? { deltaX: Number(ev.dx ?? 0), deltaY: Number(ev.dy ?? 0) } : {}
+        });
+        handled++;
+      } else if (ev.type === "key") {
+        const down = ev.action !== "up";
+        const keyCode = String(ev.key ?? "");
+        const code = String(ev.code ?? "");
+        const vk = Number(ev.windowsVirtualKeyCode ?? ev.vk ?? 0) || keyToVk(keyCode);
+        await tab.cdp.send("Input.dispatchKeyEvent", {
+          type: down ? "keyDown" : "keyUp",
+          key: keyCode,
+          code,
+          windowsVirtualKeyCode: vk,
+          nativeVirtualKeyCode: vk,
+          text: down && ev.text ? String(ev.text) : undefined,
+          unmodifiedText: down && ev.text ? String(ev.text) : undefined,
+          modifiers: mask(ev.modifiers),
+          autoRepeat: !!ev.repeat,
+          location: 0,
+          isKeypad: false
+        });
+        handled++;
+      } else if (ev.type === "text") {
+        const text = String(ev.text ?? "");
+        if (text) {
+          await tab.cdp.send("Input.insertText", { text });
+          handled++;
+        }
+      }
+    }
+    s.humanActions = (s.humanActions ?? 0) + handled;
+    if (handled)
+      tab.journal.push("human", summarizeHumanInput(events));
+    this.pushEvent?.({ event: "page.human", params: { sessionId, tab: tab.id, count: handled, ts: Date.now() } });
+    return { ok: true, handled };
+  };
+  proto.nav = async function(sessionId, opts) {
+    const s = await this.ensure(sessionId);
+    const tab = this.tab(s, opts.tab);
+    const before = tab.page.url();
+    if (opts.op === "goto") {
+      const url = normalizePanelUrl(String(opts.url ?? ""));
+      assertHttpUrl(url);
+      await tab.page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+    } else if (opts.op === "back")
+      await tab.page.goBack({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => null);
+    else if (opts.op === "forward")
+      await tab.page.goForward({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => null);
+    else
+      await tab.page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => null);
+    const after = tab.page.url();
+    tab.journal.push("human", `human: 导航 ${before} → ${after}`);
+    s.humanActions = (s.humanActions ?? 0) + 1;
+    tab.snapshot = undefined;
+    return { ok: true, url: after, title: await tab.page.title().catch(() => "") };
+  };
+  proto.handoff = async function(sessionId, opts) {
+    const s = await this.ensure(sessionId);
+    const reason = String(opts.reason ?? "需要你接管浏览器").slice(0, 300);
+    const note = String(opts.note ?? "").slice(0, 1000);
+    if (s.handoff)
+      this.settleHandoff(s, { resumed: false, timedOut: true });
+    const requestId = Math.random().toString(36).slice(2, 10);
+    const timeoutMs = Math.max(500, Math.min(Number(opts.timeoutMs ?? 300000) || 300000, 3600000));
+    s.paused = true;
+    this.pushEvent?.({ event: "session.state", params: { sessionId, paused: true } });
+    const result = await new Promise((resolve) => {
+      const h = {
+        requestId,
+        reason,
+        note,
+        createdAt: Date.now(),
+        deadlineAt: Date.now() + timeoutMs,
+        resolve
+      };
+      h.timer = setTimeout(() => {
+        this.settleHandoff(s, { resumed: false, timedOut: true });
+      }, timeoutMs);
+      s.handoff = h;
+      this.pushEvent?.({ event: "session.handoff", params: { sessionId, requestId, reason, note, deadlineAt: h.deadlineAt } });
+    });
+    s.paused = false;
+    if (result.resumed)
+      s.resumeNote = { note: result.note ?? "", elapsedMs: result.elapsedMs, ts: Date.now() };
+    this.pushEvent?.({ event: "session.state", params: { sessionId, paused: false } });
+    if (result.note)
+      return { ...result, note: result.note };
+    return result;
+  };
+  proto.consumeResumeNote = function(sessionId) {
+    const s = this.sessions.get(sessionId);
+    const n = s?.resumeNote;
+    if (s)
+      s.resumeNote = undefined;
+    return n ?? null;
+  };
+}
+function summarizeHumanInput(events) {
+  const kinds = new Map;
+  let chars = 0;
+  for (const ev of events) {
+    if (!ev || typeof ev !== "object")
+      continue;
+    if (ev.type === "text")
+      chars += String(ev.text ?? "").length;
+    else if (ev.type === "key") {
+      if (ev.action !== "up")
+        kinds.set("key", (kinds.get("key") ?? 0) + 1);
+    } else if (ev.type === "mouse") {
+      if (ev.action === "wheel")
+        kinds.set("wheel", (kinds.get("wheel") ?? 0) + 1);
+      else if (ev.action === "down" || ev.action === "up")
+        kinds.set("mouse", (kinds.get("mouse") ?? 0) + 1);
+    }
+  }
+  const parts = [];
+  if (kinds.get("mouse"))
+    parts.push(`点击/拖动×${kinds.get("mouse")}`);
+  if (kinds.get("wheel"))
+    parts.push(`滚轮×${kinds.get("wheel")}`);
+  if (kinds.get("key"))
+    parts.push(`按键×${kinds.get("key")}`);
+  if (chars)
+    parts.push(`输入 ${chars} 字符`);
+  return `human: ${parts.join("，") || "输入"}（不记录明文）`;
+}
+function normalizePanelUrl(raw) {
+  let u = raw.trim();
+  if (!u)
+    throw new BrowserError(ErrorCodes.BAD_PARAMS, "URL 为空");
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) {
+    const isLocal = /^(localhost|127\.0\.0\.1|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u);
+    u = (isLocal ? "http://" : "https://") + u;
+  }
+  return u;
+}
+function keyToVk(key) {
+  if (key.length === 1) {
+    const c = key.toUpperCase().charCodeAt(0);
+    if (c >= 48 && c <= 90)
+      return c;
+  }
+  const map = {
+    Enter: 13,
+    Tab: 9,
+    Escape: 27,
+    Backspace: 8,
+    Delete: 46,
+    " ": 32,
+    Space: 32,
+    ArrowLeft: 37,
+    ArrowUp: 38,
+    ArrowRight: 39,
+    ArrowDown: 40,
+    Home: 36,
+    End: 35,
+    PageUp: 33,
+    PageDown: 34,
+    Shift: 16,
+    Control: 17,
+    Alt: 18,
+    Meta: 91,
+    F1: 112,
+    F2: 113,
+    F3: 114,
+    F4: 115,
+    F5: 116,
+    F6: 117,
+    F7: 118,
+    F8: 119,
+    F9: 120,
+    F10: 121,
+    F11: 122,
+    F12: 123
+  };
+  return map[key] ?? 0;
 }
 
 // packages/daemon/src/session.ts
@@ -5177,7 +5454,8 @@ class SessionManager {
       toolCalls: 0,
       tabCounter: 0,
       policy: defaultPolicy(),
-      pendingConfirms: new Map
+      pendingConfirms: new Map,
+      humanActions: 0
     };
     this.sessions.set(sessionId, s);
     return s;
@@ -5187,10 +5465,34 @@ class SessionManager {
     if (!s)
       return false;
     this.sessions.delete(sessionId);
+    for (const [id, p] of s.pendingConfirms) {
+      try {
+        p.resolve(false);
+      } catch {}
+      s.pendingConfirms.delete(id);
+    }
+    this.settleHandoff(s, { resumed: false });
+    for (const t of s.tabs) {
+      try {
+        t.screencastCtl.release();
+      } catch {}
+    }
     try {
       await s.context.close();
     } catch {}
     return true;
+  }
+  settleHandoff(s, r) {
+    const h = s.handoff;
+    if (!h)
+      return;
+    s.handoff = undefined;
+    if (h.timer)
+      clearTimeout(h.timer);
+    const elapsedMs = Date.now() - h.createdAt;
+    try {
+      h.resolve({ resumed: r.resumed, note: r.note, elapsedMs, timedOut: r.timedOut });
+    } catch {}
   }
   titleOf(t) {
     try {
@@ -5214,10 +5516,16 @@ class SessionManager {
       journal: createJournal(),
       net: createNetState(),
       screencast: sc,
-      screencastCtl: { acquire: async () => {}, release: async () => {} }
+      screencastCtl: { acquire: async () => {}, release: async () => {}, ensureStarted: async () => {}, isActive: () => false }
     };
     tab.screencastCtl = installScreencast(sc, cdp, (frame) => {
       this.pushEvent?.({ event: "page.screencast", params: { sessionId: s.sessionId, tab: tab.id, data: frame.data, mime: frame.mime, ts: frame.ts, seq: frame.seq, width: frame.width, height: frame.height } });
+    });
+    page.on("close", () => {
+      tab.closedAt = Date.now();
+      sc.active = false;
+      sc.frame = undefined;
+      sc.refCount = 0;
     });
     attachTabEvents({ ...tab, onNavigate: () => {
       tab.snapshot = undefined;
@@ -5264,7 +5572,7 @@ class SessionManager {
   }
   async open(p) {
     const s = await this.ensure(p.sessionId);
-    assertHttpUrl(p.url);
+    assertHttpUrl2(p.url);
     assertUrlAllowed(p.url, s.policy);
     let tab;
     if (p.newTab) {
@@ -5615,6 +5923,12 @@ class SessionManager {
       s.tabs = s.tabs.filter((x) => x !== t);
       if (s.activeTab === t)
         s.activeTab = s.tabs[s.tabs.length - 1];
+      t.closedAt = Date.now();
+      try {
+        t.screencastCtl.release();
+      } catch {}
+      t.screencast.frame = undefined;
+      t.screencast.refCount = 0;
       try {
         await t.page.close();
       } catch {}
@@ -5627,10 +5941,14 @@ class SessionManager {
     }
     return this.info(s).tabs;
   }
-  async setPaused(sessionId, paused) {
+  async setPaused(sessionId, paused, note) {
     const s = await this.ensure(sessionId);
     s.paused = paused;
-    this.pushEvent?.({ event: "session.state", params: { sessionId, paused } });
+    if (note)
+      s.resumeNote = { note: String(note), elapsedMs: s.handoff ? Date.now() - s.handoff.createdAt : 0, ts: Date.now() };
+    if (!paused)
+      this.settleHandoff(s, { resumed: true, note: note ? String(note) : undefined });
+    this.pushEvent?.({ event: "session.state", params: { sessionId, paused, ...note ? { note: String(note) } : {} } });
   }
   async stateLine(sessionId) {
     const s = this.sessions.get(sessionId);
@@ -5643,14 +5961,21 @@ class SessionManager {
       url = tab?.page.url();
       title = tab ? await tab.page.title() : undefined;
     } catch {}
-    return [url, title ? JSON.stringify(title) : "", `标签 ${s.tabs.length}`, s.paused ? "已暂停" : ""].filter(Boolean).join(" · ");
+    return [
+      url,
+      title ? JSON.stringify(title) : "",
+      `标签 ${s.tabs.length}`,
+      s.paused ? "已暂停" : "",
+      s.handoff ? `等待用户接管：${s.handoff.reason}` : "",
+      s.resumeNote ? `用户已接管并恢复（${s.resumeNote.elapsedMs}ms${s.resumeNote.note ? `，备注：${s.resumeNote.note}` : ""}）` : ""
+    ].filter(Boolean).join(" · ");
   }
   async closeAll() {
     for (const id of [...this.sessions.keys()])
       await this.close(id);
   }
 }
-function assertHttpUrl(url) {
+function assertHttpUrl2(url) {
   let u;
   try {
     u = new URL(url);
@@ -5711,7 +6036,7 @@ function summarize(result) {
     bits.push(`steps=${result.steps.length}`);
   return bits.join(" ").slice(0, 300);
 }
-var VERSION = "0.1.0";
+var VERSION = "0.2.0";
 var clients = new Set;
 function log(...args) {
   process.stderr.write(`[daemon] ${args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}
@@ -5911,9 +6236,11 @@ async function dispatch(msg, manager, kernel) {
     case "session.pause":
       await manager.setPaused(p.sessionId, true);
       return { paused: true };
-    case "session.resume":
-      await manager.setPaused(p.sessionId, false);
-      return { paused: false };
+    case "session.resume": {
+      const note = p.note !== undefined ? String(p.note) : undefined;
+      await manager.setPaused(p.sessionId, false, note);
+      return { paused: false, ...note ? { note } : {} };
+    }
     case "session.stateLine":
       return { line: await manager.stateLine(p.sessionId) };
     case "session.snapshot": {
@@ -6033,6 +6360,18 @@ async function dispatch(msg, manager, kernel) {
     }
     case "panel.state": {
       return manager.panelState(p.sessionId);
+    }
+    case "page.input": {
+      return await manager.input(p.sessionId, { tab: p.tab, events: p.events });
+    }
+    case "page.nav": {
+      return await manager.nav(p.sessionId, { tab: p.tab, op: p.op, url: p.url });
+    }
+    case "page.handoff": {
+      return await manager.handoff(p.sessionId, { reason: p.reason, note: p.note, timeoutMs: p.timeoutMs });
+    }
+    case "session.consumeResumeNote": {
+      return { note: manager.consumeResumeNote(p.sessionId) };
     }
     case "tabs.list":
       return manager.tabs(p.sessionId, "list");

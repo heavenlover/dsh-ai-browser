@@ -1,6 +1,6 @@
 # dsh-ai-browser · 给 DeepSeek Harness 的 AI 专用浏览器
 
-> **状态**：v0.1，M0–M4 已实现，测试 183 项全绿。
+> **状态**：v0.2，M0–M4 已实现 + 面板重做/人类接管/handoff，测试 209 项全绿。
 > 一个 **为 AI 而不是为人**设计界面的浏览器：内核用开源 Chromium（**不用 Edge，也不依赖系统 Chrome**），上层自研「页面理解层 + 动作层 + 协议层」，以 **DeepSeek Harness（DSH）插件 + 独立守护进程**的形式交付，让 Agent 用最少的 token、可验证、可审计地完成网页任务。
 >
 > **本文件结构**：第 0–8 节是「开发者上手」（怎么跑、怎么改、怎么测、怎么装、常见坑、环境变量）；第 9 节是设计文档索引；第 10–25 节是原始设计稿（总纲，接口细节可调，但「设计原则」和「安全模型」两条红线不要动），第 25 节是当前实现细节与测试矩阵。
@@ -24,7 +24,7 @@ Agent 读快照，再调 browser_act([{type:"fill",ref:"@e3",text:"…"}])
 ```
 
 - **daemon 是唯一碰浏览器的东西**（`packages/daemon`），对外只开 `node:http + ws` 的 JSON-RPC。
-- **插件是薄壳**（`packages/plugin`）：注册 15 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
+- **插件是薄壳**（`packages/plugin`）：注册 16 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
 - **client**（`packages/client`）是共用连接层：`ensureDaemon()`（不在线就自动拉起）+ `RpcClient`。
 - **protocol**（`packages/protocol`）：共享类型/错误码。
 - **cli**（`packages/cli`）：`aib` 独立调试命令，脱离 DSH 也能驱动浏览器。
@@ -63,7 +63,7 @@ bun run packages/cli/src/main.ts snap
 bun run packages/cli/src/main.ts act '[{"type":"click","ref":"@e1"}]'
 bun run packages/cli/src/main.ts daemon stop
 
-# 跑全部 9 套测试（183 项）；daemon 没起的话会自己起
+# 跑全部 9 套测试（209 项）；daemon 没起的话会自己起
 bun run test
 ```
 
@@ -94,7 +94,7 @@ ai-browser/
 │  ├─ kernel/kernel.ts launchServer/connect、项目内 TMP、browser.on('disconnected') 崩溃回调
 │  └─ util/paths.ts    PROJECT_ROOT 定位 + data/browsers 候选
 ├─ packages/plugin/
-│  ├─ src/index.ts     host 插件：15 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
+│  ├─ src/index.ts     host 插件：16 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
 │  ├─ client/client.js 客户端插件（__ModuleLoader__）：右侧栏原生标签「AI 浏览器」+ guide 卡片
 │  ├─ skills/ai-browser/SKILL.md  内嵌技能（模型可见的使用手册）
 │  ├─ cordis.patch.yml   DSH bundle patch（insert: id=ai-browser, name=dsh-ai-browser）
@@ -311,7 +311,7 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 ## 12. 设计原则（红线）
 
 1. **语义优先，截图兜底**：默认观察结果是紧凑「页面模型」，不是截图；截图只在需要视觉确认/排障时按需生成。
-2. **少工具、可组合**：工具数量控制在 15 个以内，描述要短（每个工具都占系统提示）。
+2. **少工具、可组合**：工具数量控制在 16 个以内，描述要短（每个工具都占系统提示）。
 3. **动作即验证**：每次动作返回「执行结果 + 变化 diff + 新快照」。
 4. **引用稳定且诚实**：元素用 `@eN` 引用，绑定快照 `sid`；过期引用必须报错并提示重新观察，**绝不**悄悄点到别的元素（唯一重绑是显式标注 `rebound:true`）。
 5. **Token 有预算**：硬上限 + 续读游标；截图只回路径不内联 base64，大列表折叠。
@@ -386,7 +386,7 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 
 ---
 
-## 17. 工具面（实现为 15 个工具）
+## 17. 工具面（实现为 16 个工具）
 
 | 工具 | 作用 |
 | --- | --- |
@@ -401,7 +401,8 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 | `browser_net` | `op: list\|block\|unblock\|clear`（Fetch 拦截） |
 | `browser_events` | 事件日志增量（`since`、`kinds`） |
 | `browser_eval` | 页面内执行 JS（确认闸门 `rule=eval`） |
-| `browser_pause` | 暂停/恢复（暂停时 act → `PAUSED`） |
+| `browser_pause` | 暂停/恢复（暂停时 act → `PAUSED`）；`resume:true` 可带 `note` 备注告诉 AI 用户做了什么 |
+| `browser_handoff` | 把浏览器交给用户接管并等待：暂停 + 面板横幅「AI 请求你接管」+ 等用户点「已完成，继续」（可填备注）→ 返回 `{resumed, note, elapsedMs}`。用于验证码/登录风控/扫码 |
 | `browser_confirm` | 回应敏感动作确认（`remember: allow\|deny`） |
 | `browser_policy` | 查看/改策略：allow/deny domains、confirm_sensitive、remembered_rules、confirm_timeout_ms |
 | `browser_session` | `op: status\|reset\|close` |
@@ -410,7 +411,7 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 
 ## 18. 协议层
 
-daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} → {id, result|error}`；无 id 为事件推送 `page.action` / `page.screencast` / `session.confirm` / `session.state`），token 在 `daemon.json` 里，`Authorization: Bearer`。方法在 `packages/daemon/src/main.ts` 的 `dispatch()`。错误码：`STALE_REF / NOT_FOUND / TIMEOUT / PAUSED / NEEDS_CONFIRMATION / BLOCKED_BY_POLICY / NEEDS_HUMAN / KERNEL_MISSING / CANCELLED / BAD_PARAMS / INTERNAL`。
+daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} → {id, result|error}`；无 id 为事件推送 `page.action` / `page.screencast` / `page.human` / `session.confirm` / `session.handoff` / `session.state`），token 在 `daemon.json` 里，`Authorization: Bearer`。方法在 `packages/daemon/src/main.ts` 的 `dispatch()`。新增：`page.input`（人类鼠标/键盘/滚轮/文本）、`page.nav`（goto/back/forward/reload）、`page.handoff`（暂停并等用户接管）、`session.resume` 支持 `note`、`session.consumeResumeNote`。错误码：`STALE_REF / NOT_FOUND / TIMEOUT / PAUSED / NEEDS_CONFIRMATION / BLOCKED_BY_POLICY / NEEDS_HUMAN / KERNEL_MISSING / CANCELLED / BAD_PARAMS / INTERNAL`。
 
 ---
 
@@ -480,7 +481,18 @@ daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} 
 
 ## 25. 开发说明（实现细节与历史）
 
-> 2026-12-18 更新。M0–M4+ 已实现；测试共 183 项全绿：`smoke` 15、`plugin-smoke` 20、`m1` 33、`m2` 29、`panel-smoke` 17、`m4` 28、`m5` 19、`client-smoke` 14、`lib-smoke` 8。
+> 2026-12-18 更新。M0–M4+ 已实现；测试共 209 项全绿：`smoke` 15、`plugin-smoke` 20、`m1` 33、`m2` 29、`panel-smoke` 43、`m4` 28、`m5` 19、`client-smoke` 14、`lib-smoke` 8。
+
+### 25.5 v0.2 变更（面板重做 + 人类接管 + handoff）
+
+- **修 HTTP 400**：`/ai-browser/cmd` 原来用 `req.arrayBuffer()` 读 body，DSH `webServer` 是 Node `IncomingMessage`（读不到 → `{}` → `400 unknown action undefined`）。改为双形态读取（Node 流优先，兼容 Fetch），错误按 `HTTP_STATUS[code]` 返回。
+- **修「等待画面」**：无标签页时 `/frame` 返回 `409 NO_TABS`，不存在会话 `404 NO_SESSION`，启动中 `202`；screencast 控改幂等（`ensureStarted`，不再每次轮询 acquire 涨 refCount）；帧带 `x-aib-tab`。
+- **修关页面残留**：客户端帧按 tab 分桶，切 tab / URL 变化 / 标签消失立即清帧并 revoke URL；`tabs:[]` 显示空状态 + 「新建标签页」；标签条有 `×`；`cmd` 后立即刷新。
+- **面板重做**（`client.js`）：顶栏状态胶囊、标签条、地址栏（后退/前进/刷新/URL）、等比例舞台、确认卡片、可折叠时间线；一次性注入 `<style>`（hover/focus/浅色适配）；标题芯片状态点实时轮询。
+- **人类可直接操作**：舞台指针/滚轮/隐藏 textarea 键盘（IME）→ `POST /ai-browser/input` → `page.input`（CDP `Input.dispatch*`/`insertText`），暂停也允许、不计 `toolCalls`、journal 记 `human`（不记明文）。导航 `/ai-browser/nav` → `page.nav`。
+- **`browser_handoff`**：暂停 + 面板横幅「AI 请求你接管」（可填备注、显示超时）→ 用户点「已完成，继续」→ 返回 `{resumed, note, elapsedMs}`；`session.resume` 支持 `note`，恢复后经 `session.consumeResumeNote` 注入下一次工具结果/状态头。
+- **needs_human 提示**：快照状态头增加轻量启发式（密码框 / 验证码组件 / 验证文案）→ `needs_human:…（可 browser_handoff 请用户接管）`。
+- 测试：`panel-smoke` 改用真实 Node `http` server（复现 body 读取问题）并覆盖无标签页/关标签/真实点击输入/滚轮/handoff/幂等 screencast，43 项。
 
 ### 25.1 运行机制要点
 
