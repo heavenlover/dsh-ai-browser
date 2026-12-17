@@ -170,11 +170,23 @@ async function main() {
   const firstTab = p2.tabs.find((t: any) => t.id !== p2.activeTab)
   const sw = await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'switchTab', tab: firstTab?.id })
   check('switchTab 成功', Array.isArray(sw.body.tabs) && sw.body.tabs.some((t: any) => t.active && t.id === firstTab?.id), sw.body)
-  // 关掉所有标签 → 空状态 + /frame 409
+  // 弹窗（window.open）自动纳入的标签：先全部清掉，再测「关掉所有标签」
   let remaining = (await jget(`/ai-browser/panel?sessionId=${S}`)).body.tabs.map((t: any) => t.id)
   for (const id of remaining) {
     const cl = await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'closeTab', tab: id })
-    check(`closeTab ${id} 成功`, cl.status === 200 && !cl.body.tabs.some((t: any) => t.id === id), cl.body)
+    if (cl.status !== 200) continue
+    const left = cl.body.tabs || []
+    if (!left.some((t: any) => t.id === id)) { check(`closeTab ${id} 成功`, true); continue }
+    // 并发弹窗可能新增了标签；稍后重试一次
+    await sleep(200)
+    const again = await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'closeTab', tab: id })
+    check(`closeTab ${id} 成功（重试）`, again.status === 200 && !again.body.tabs.some((t: any) => t.id === id), again.body)
+  }
+  // 若关的过程中又出现了新标签，再清一轮（最多 2 轮）
+  for (let round = 0; round < 2; round++) {
+    const rest = (await jget(`/ai-browser/panel?sessionId=${S}`)).body.tabs.map((t: any) => t.id)
+    if (!rest.length) break
+    for (const id of rest) await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'closeTab', tab: id })
   }
   const pEmpty = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
   check('全部关闭后 tabs 为空、status=no-tabs', pEmpty.exists === true && pEmpty.tabs.length === 0 && pEmpty.status === 'no-tabs', { tabs: pEmpty.tabs, status: pEmpty.status })

@@ -108,6 +108,22 @@ const autoslow = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><ti
 
 const longtext = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夹具：长文本</title></head><body><h1>长文本</h1>${Array.from({ length: 120 }, (_, i) => `<p>第 ${i} 段：为了测试游标续读而写成很长的一段说明文字，段落编号 ${i}，确保每段文字足够长。</p>`).join('')}<a href="/s1">回到简单页</a></body></html>`
 
+const table = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夹具：表格</title></head>
+<body><h1>价格表</h1><table id="prices"><caption>服务价格</caption><thead><tr><th>服务</th><th>价格</th><th>备注</th></tr></thead><tbody>
+<tr><td>基础版</td><td>¥10</td><td>个人</td></tr><tr><td>专业版</td><td>¥99</td><td>团队</td></tr><tr><td>企业版</td><td>¥999</td><td>定制</td></tr></tbody></table>
+<p>说明：以上为月付价格。</p></body></html>`
+
+const popup = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夹具：弹窗</title></head>
+<body><h1>弹窗测试</h1><button id="pop" onclick="window.open('/s2','_blank')">打开新窗口</button><a id="blank" href="/s2" target="_blank">新标签链接</a></body></html>`
+
+const navPage = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夹具：拖拽与双击</title></head>
+<body><h1>拖拽测试</h1><div id="zone" style="width:200px;height:200px;background:#ddd" ondragover="event.preventDefault()" ondrop="document.getElementById('out').textContent='dropped'">拖放区</div>
+<div id="out">初始状态</div>
+<button id="dbl" ondblclick="document.getElementById('out').textContent='dblclicked'">双击我</button>
+<div id="ctx" style="width:120px;height:40px;background:#eee" oncontextmenu="event.preventDefault();document.getElementById('out').textContent='contextmenu'">右键我</div>
+<div style="height:2000px"></div><p id="bottom">底部文字</p>
+</body></html>`
+
 const pages: Record<string, string> = {
   '/s1': s1, '/s2': s2, '/spa': spa, '/form': form, '/list': list, '/frame': frame, '/frame-inner': frameInner,
   '/shadow': shadow, '/big': big,
@@ -120,7 +136,12 @@ const pages: Record<string, string> = {
   '/longtext': longtext,
   '/autoslow': autoslow,
   '/editable': editable,
+  '/table': table,
+  '/popup': popup,
+  '/nav': navPage,
 }
+
+
 
 const server = Bun.serve({
   hostname: '127.0.0.1',

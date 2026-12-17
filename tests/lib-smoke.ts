@@ -77,7 +77,7 @@ async function main() {
   console.log('2) 当前运行时（bun）加载 lib 并 browser_open')
   const outBun = runNode(process.execPath, simScript(`${fx.url}/s1`), { AIB_HOME: HOME })
   check('bun: browser_open 成功（自动拉起 daemon）', /OPEN_OK title-ok/.test(outBun), outBun.slice(0, 300))
-  check('bun: 16 个工具注册', /TOOLS 16/.test(outBun), outBun.slice(-200))
+  check('bun: 17 个工具注册', /TOOLS 17/.test(outBun), outBun.slice(-200))
 
   console.log('3) DSH 自带 node 24 加载 lib 并 browser_open（模拟 DSH 桌面端 node 宿主）')
   // 停掉 bun 拉起的 daemon，强制 node 自己再拉起一次
@@ -94,7 +94,7 @@ async function main() {
   } else {
     const outNode = runNode(node24, simScript(`${fx.url}/s1`), { AIB_HOME: HOME })
     check('node24: browser_open 成功（resolveRuntime 选了 node）', /OPEN_OK title-ok/.test(outNode), outNode.slice(0, 400))
-    check('node24: 16 个工具注册', /TOOLS 16/.test(outNode), outNode.slice(-200))
+    check('node24: 17 个工具注册', /TOOLS 17/.test(outNode), outNode.slice(-200))
   }
   try { execFileSync(process.execPath, ['run', join(ROOT, 'packages/cli/src/main.ts'), 'daemon', 'stop'], { timeout: 15000, stdio: 'ignore' }) } catch { /* ignore */ }
   fx.stop()

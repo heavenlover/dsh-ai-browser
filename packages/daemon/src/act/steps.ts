@@ -151,6 +151,68 @@ export async function performStep(ctx: StepContext): Promise<Partial<StepResult>
       await clickAt(tab, r.x, r.y, step.button ?? 'left')
       return { rebound }
     }
+    case 'dblclick': {
+      const { entry, rebound, worldId } = await resolveRef(tab, step.ref)
+      const r = await scrollIntoViewAndRect(tab, entry, worldId)
+      if (r.disabled) throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法双击`)
+      await clickAt(tab, r.x, r.y, 'left', 1)
+      await sleep(40)
+      await clickAt(tab, r.x, r.y, 'left', 2)
+      return { rebound }
+    }
+    case 'rightClick': {
+      const { entry, rebound, worldId } = await resolveRef(tab, step.ref)
+      const r = await scrollIntoViewAndRect(tab, entry, worldId)
+      await clickAt(tab, r.x, r.y, 'right')
+      return { rebound }
+    }
+    case 'scrollTo': {
+      // 滚动到指定元素 / 页面 y / 文本（scrollIntoView）
+      if (step.ref) {
+        const { entry, worldId } = await resolveRef(tab, step.ref)
+        await scrollIntoViewAndRect(tab, entry, worldId)
+        return {}
+      }
+      if (step.text) {
+        const ok = await tab.page.evaluate((t: string) => {
+          const all = document.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,span,a,div,td,th,article,section')
+          for (const el of all) {
+            const r = (el as HTMLElement).getBoundingClientRect()
+            if (r.width > 0 && r.height > 0 && (el as HTMLElement).innerText && (el as HTMLElement).innerText.includes(t)) {
+              el.scrollIntoView({ block: 'center', behavior: 'instant' }); return true
+            }
+          }
+          return false
+        }, step.text).catch(() => false)
+        if (!ok) throw new BrowserError(ErrorCodes.NOT_FOUND, `页面上找不到包含 ${JSON.stringify(step.text)} 的可见元素`)
+        return {}
+      }
+      const y = Number(step.y ?? 0), x = Number(step.x ?? 0)
+      await tab.page.evaluate((tx: number, ty: number) => window.scrollTo(tx, ty), x, y).catch(() => {})
+      return {}
+    }
+    case 'drag': {
+      // 从 from 拖到 to：鼠标按下→多次 move（带 buttons=1）→松开；可用于滑块/拖放
+      const a = await resolveRef(tab, step.from)
+      const b = await resolveRef(tab, step.to)
+      const ra = await scrollIntoViewAndRect(tab, a.entry, a.worldId)
+      // to 也滚动进可见区域（滚动后 from 可能偏移，所以再取一次 from 坐标）
+      const rb0 = await scrollIntoViewAndRect(tab, b.entry, b.worldId)
+      const ra2 = await scrollIntoViewAndRect(tab, a.entry, a.worldId)
+      const rb2 = await scrollIntoViewAndRect(tab, b.entry, b.worldId)
+      void ra; void rb0; void ra2
+      const steps = Math.max(2, Math.min(Number(step.steps ?? 12), 40))
+      const sx = ra2.x, sy = ra2.y, ex = rb2.x, ey = rb2.y
+      await tab.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy, button: 'none', buttons: 0 } as any)
+      await tab.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: sx, y: sy, button: 'left', buttons: 1, clickCount: 1 } as any)
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps
+        await tab.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx + (ex - sx) * t, y: sy + (ey - sy) * t, button: 'left', buttons: 1 } as any)
+        await sleep(12)
+      }
+      await tab.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: ex, y: ey, button: 'left', buttons: 0, clickCount: 1 } as any)
+      return { rebound: a.rebound || b.rebound }
+    }
     case 'fill':
     case 'type': {
       const { entry, rebound, worldId } = await resolveRef(tab, step.ref)

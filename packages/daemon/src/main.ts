@@ -39,7 +39,7 @@ function summarize(result: any): string {
   return bits.join(' ').slice(0, 300)
 }
 
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 
 interface RpcRequest {
   id?: string | number
@@ -358,6 +358,12 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     }
     case 'session.consumeResumeNote': {
       return { note: (manager as any).consumeResumeNote(p.sessionId) }
+    }
+    case 'page.downloads': {
+      return (manager as any).downloads(p.sessionId, Number(p.limit ?? 30))
+    }
+    case 'sessions.list': {
+      return (manager as any).sessionsList()
     }
     case 'tabs.list':
       return manager.tabs(p.sessionId, 'list')

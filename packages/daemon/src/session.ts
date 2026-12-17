@@ -13,6 +13,8 @@ import { performStep } from './act/steps.ts'
 import { attachTabEvents, createJournal, createNetState, formatNet, setBlockPattern, type Journal, type NetState } from './journal.ts'
 import { createScreencast, installScreencast, type ScreencastCtl, type ScreencastState } from './screencast.ts'
 import { assertUrlAllowed, checkSensitive, defaultPolicy, type ConfirmableAction, type PolicyConfig } from './policy.ts'
+import { paths, ensureDir } from './util/paths.ts'
+import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
 export interface Tab {
@@ -57,6 +59,18 @@ export interface Handoff {
   timer?: any
 }
 
+export interface DownloadRecord {
+  id: string
+  ts: number
+  tab: TabId
+  suggestedFilename: string
+  path?: string
+  url?: string
+  state: 'pending' | 'done' | 'failed'
+  error?: string
+  bytes?: number
+}
+
 export interface Session {
   sessionId: string
   context: PwContext
@@ -76,6 +90,10 @@ export interface Session {
   resumeNote?: { note: string; elapsedMs: number; ts: number }
   /** 人工接管操作计数（不算 AI 的 toolCalls）。 */
   humanActions: number
+  /** 本会话的下载记录（环形，最多 100 条）。 */
+  downloads: DownloadRecord[]
+  /** 最近一次关闭时间（面板可提示）。 */
+  lastClosedAt?: number
 }
 
 export class SessionManager {
@@ -85,6 +103,8 @@ export class SessionManager {
 
   /** 内核重启次数（浏览器被杀的恢复计数，给 daemon.info 展示）。 */
   kernelRestarts = 0
+  /** 最近一次内核断连时间与原因。 */
+  lastKernelDrop?: { ts: number; reason: string }
 
   constructor(kernel: Kernel, events?: (ev: any) => void) {
     this.kernel = kernel
@@ -92,8 +112,18 @@ export class SessionManager {
     // 浏览器进程意外退出（被杀/崩溃）：所有 Context 都随进程消失 → 清空会话表，下次工具调用按 sessionId 自动重建
     kernel.onDisconnected = () => {
       this.kernelRestarts++
+      this.lastKernelDrop = { ts: Date.now(), reason: 'kernel disconnected' }
       const ids = [...this.sessions.keys()]
+      // 释放所有挂起的确认 / 接管 / 定时器，避免 Agent 与用户侧永远挂着
+      for (const id of ids) {
+        const s = this.sessions.get(id)
+        if (!s) continue
+        for (const [rid, p] of s.pendingConfirms) { try { p.resolve(false) } catch { /* ignore */ } s.pendingConfirms.delete(rid) }
+        this.settleHandoff(s, { resumed: false })
+        for (const t of s.tabs) { try { t.screencastCtl.release() } catch { /* ignore */ } }
+      }
       this.sessions.clear()
+      this.pushEvent?.({ event: 'kernel.state', params: { restarts: this.kernelRestarts, ts: Date.now() } })
       for (const id of ids) this.pushEvent?.({ event: 'session.state', params: { sessionId: id, paused: false, kernelRestarted: true, dropped: true } })
     }
   }
@@ -139,6 +169,7 @@ export class SessionManager {
       policy: defaultPolicy(),
       pendingConfirms: new Map(),
       humanActions: 0,
+      downloads: [],
     }
     this.sessions.set(sessionId, s)
     return s
@@ -155,6 +186,7 @@ export class SessionManager {
     }
     this.settleHandoff(s, { resumed: false })
     for (const t of s.tabs) { try { t.screencastCtl.release() } catch { /* ignore */ } }
+    s.lastClosedAt = Date.now()
     try {
       await s.context.close()
     } catch {
@@ -183,7 +215,29 @@ export class SessionManager {
 
   /** 新建标签页并绑定 CDP。 */
   async newTab(s: Session, url?: string): Promise<Tab> {
-    const page = await this.kernel.newPage(s.context)
+    const creating: Set<PwPage> = ((this as any).__creatingPages ??= new Set())
+    // context 级 'page' 事件可能在 newPage() 的 microtask 之后才触发：先用 context.waitForEvent 拿到并标记
+    const pagePromise = this.kernel.newPage(s.context)
+    const page = await pagePromise
+    creating.add(page)
+    setTimeout(() => creating.delete(page), 1500)
+    return this.bindPage(s, page, url)
+  }
+
+  /** 把一个已存在的 page（例如 window.open 弹出的新窗口）绑定为该会话的新标签。 */
+  async adoptPage(s: Session, page: PwPage): Promise<Tab | undefined> {
+    if (s.tabs.some((x) => x.page === page)) return undefined
+    try {
+      if (page.isClosed?.()) return undefined
+    } catch { /* ignore */ }
+    try {
+      return await this.bindPage(s, page)
+    } catch {
+      return undefined
+    }
+  }
+
+  async bindPage(s: Session, page: PwPage, url?: string): Promise<Tab> {
     const cdp = await this.kernel.cdp(page)
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
@@ -204,7 +258,26 @@ export class SessionManager {
       sc.active = false
       sc.frame = undefined
       sc.refCount = 0
+      // 页面自己关掉（window.close / 弹窗关闭）：从标签列表移除，避免幽灵标签残留
+      const idx = s.tabs.indexOf(tab)
+      if (idx >= 0) {
+        s.tabs.splice(idx, 1)
+        if (s.activeTab === tab) s.activeTab = s.tabs[s.tabs.length - 1]
+        this.pushEvent?.({ event: 'session.state', params: { sessionId: s.sessionId, paused: s.paused, tabs: s.tabs.length } })
+      }
     })
+    // 页面自己弹出的新窗口（window.open / target=_blank → context 级新 page）：自动纳入该会话的标签列表
+    // 每个 session 只挂一个 context 监听（不随每个 tab 重复挂，避免一次 popup 被多次 adopt）
+    const onContextPage = (p: PwPage) => {
+      if (s.tabs.some((x) => x.page === p)) return
+      if ((this as any).__creatingPages?.has(p)) return
+      this.adoptPage(s, p).catch(() => { /* ignore */ })
+    }
+    if (!(s as any).__contextHooked) {
+      ;(s as any).__contextHooked = true
+      s.context.on?.('page' as any, onContextPage)
+      s.context.once?.('close' as any, () => { try { s.context.off?.('page' as any, onContextPage) } catch { /* ignore */ } })
+    }
     attachTabEvents({ ...tab, onNavigate: () => { tab.snapshot = undefined } } as any, cdp)
     // 网络观测：主 frame 与其 child frames 都需要 Network 域（Network.enable 作用于整个页面目标的会话）
     try {
@@ -219,12 +292,37 @@ export class SessionManager {
     })
     page.on('download', (d) => {
       void (async () => {
+        const rec: DownloadRecord = { id: randomBytes(4).toString('hex'), ts: Date.now(), tab: tab.id, suggestedFilename: d.suggestedFilename(), url: String((d as any).url?.() ?? ''), state: 'pending' }
+        s.downloads.push(rec)
+        if (s.downloads.length > 100) s.downloads.splice(0, s.downloads.length - 100)
         try {
-          const p = await d.path()
-          tab.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: String(p) }
+          // 远程连接（chromium.connect）下 d.path() 不可用：用 saveAs 手动保存到 <data>/downloads
+          const base = paths().downloads
+          ensureDir(base)
+          const safe = String(d.suggestedFilename() || 'download').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120)
+          const out = join(base, `${Date.now()}-${rec.id}-${safe}`)
+          let p: string | undefined
+          let failure: string | undefined
+          try {
+            const dl = await (d as any).path?.()
+            p = dl ? String(dl) : undefined
+          } catch (e1: any) {
+            failure = String(e1?.message ?? e1)
+          }
+          if (!p) {
+            await d.saveAs(out)
+            p = out
+            failure = undefined
+          }
+          tab.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: p }
+          rec.path = p
+          rec.state = 'done'
+          try { rec.bytes = (await import('node:fs')).statSync(p).size } catch { /* ignore */ }
           tab.journal.push('download', `${d.suggestedFilename()} → ${p}`)
-        } catch {
-          /* ignore */
+        } catch (e: any) {
+          rec.state = 'failed'
+          rec.error = String(e?.message ?? e)
+          tab.journal.push('download', `${d.suggestedFilename()} 失败：${rec.error}`)
         }
       })()
     })
@@ -605,12 +703,15 @@ export class SessionManager {
     else if (op === 'close') {
       const t = this.tab(s, arg?.tab)
       s.tabs = s.tabs.filter((x) => x !== t)
-      if (s.activeTab === t) s.activeTab = s.tabs[s.tabs.length - 1]
+      if (s.activeTab === t) { s.activeTab = s.tabs[s.tabs.length - 1]; if (s.activeTab) { try { await s.activeTab.page.bringToFront() } catch { /* ignore */ } } }
       t.closedAt = Date.now()
+      // 关掉最后一个标签：直接停掉 screencast（不发无意义的轮询】，同时清理残留帧
       try { t.screencastCtl.release() } catch { /* ignore */ }
       t.screencast.frame = undefined
       t.screencast.refCount = 0
+      t.screencast.active = false
       try { await t.page.close() } catch { /* ignore */ }
+      if (s.tabs.length === 0) this.pushEvent?.({ event: 'session.state', params: { sessionId, paused: s.paused, tabs: 0 } })
     } else if (op === 'switch') {
       const t = this.tab(s, arg?.tab)
       s.activeTab = t

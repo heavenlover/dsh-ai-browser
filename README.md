@@ -1,6 +1,6 @@
 # dsh-ai-browser · 给 DeepSeek Harness 的 AI 专用浏览器
 
-> **状态**：v0.2，M0–M4 已实现 + 面板重做/人类接管/handoff，测试 209 项全绿。
+> **状态**：v0.3，M0–M4 已实现 + 面板重做/人类接管/handoff + 表格/下载/弹窗/新动作/多会话，测试 229 项全绿。
 > 一个 **为 AI 而不是为人**设计界面的浏览器：内核用开源 Chromium（**不用 Edge，也不依赖系统 Chrome**），上层自研「页面理解层 + 动作层 + 协议层」，以 **DeepSeek Harness（DSH）插件 + 独立守护进程**的形式交付，让 Agent 用最少的 token、可验证、可审计地完成网页任务。
 >
 > **本文件结构**：第 0–8 节是「开发者上手」（怎么跑、怎么改、怎么测、怎么装、常见坑、环境变量）；第 9 节是设计文档索引；第 10–25 节是原始设计稿（总纲，接口细节可调，但「设计原则」和「安全模型」两条红线不要动），第 25 节是当前实现细节与测试矩阵。
@@ -24,7 +24,7 @@ Agent 读快照，再调 browser_act([{type:"fill",ref:"@e3",text:"…"}])
 ```
 
 - **daemon 是唯一碰浏览器的东西**（`packages/daemon`），对外只开 `node:http + ws` 的 JSON-RPC。
-- **插件是薄壳**（`packages/plugin`）：注册 16 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
+- **插件是薄壳**（`packages/plugin`）：注册 17 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
 - **client**（`packages/client`）是共用连接层：`ensureDaemon()`（不在线就自动拉起）+ `RpcClient`。
 - **protocol**（`packages/protocol`）：共享类型/错误码。
 - **cli**（`packages/cli`）：`aib` 独立调试命令，脱离 DSH 也能驱动浏览器。
@@ -63,7 +63,7 @@ bun run packages/cli/src/main.ts snap
 bun run packages/cli/src/main.ts act '[{"type":"click","ref":"@e1"}]'
 bun run packages/cli/src/main.ts daemon stop
 
-# 跑全部 9 套测试（209 项）；daemon 没起的话会自己起
+# 跑全部 10 套测试（229 项）；daemon 没起的话会自己起
 bun run test
 ```
 
@@ -94,7 +94,7 @@ ai-browser/
 │  ├─ kernel/kernel.ts launchServer/connect、项目内 TMP、browser.on('disconnected') 崩溃回调
 │  └─ util/paths.ts    PROJECT_ROOT 定位 + data/browsers 候选
 ├─ packages/plugin/
-│  ├─ src/index.ts     host 插件：16 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
+│  ├─ src/index.ts     host 插件：17 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
 │  ├─ client/client.js 客户端插件（__ModuleLoader__）：右侧栏原生标签「AI 浏览器」+ guide 卡片
 │  ├─ skills/ai-browser/SKILL.md  内嵌技能（模型可见的使用手册）
 │  ├─ cordis.patch.yml   DSH bundle patch（insert: id=ai-browser, name=dsh-ai-browser）
@@ -392,9 +392,9 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 | --- | --- |
 | `browser_open` | 打开 URL（http/https），返回紧凑快照；`new_tab`、`wait_until: load\|domcontentloaded\|network` |
 | `browser_snapshot` | 重新观察：`detail: outline\|full\|focus`、`within: @eN`、`cursor`、`budget`、`tab` |
-| `browser_act` | 批量动作 + diff + 新快照：click/fill/type/select/check/uncheck/hover/press/scroll/upload/back/forward/reload |
+| `browser_act` | 批量动作 + diff + 新快照：click/dblclick/rightClick/fill/type/select/check/uncheck/hover/press/scroll/scrollTo/drag/upload/back/forward/reload |
 | `browser_read` | 提取正文：`mode: text\|links\|articles`、`ref` |
-| `browser_find` | 语义搜索元素 → `@eN` 引用 |
+| `browser_find` | 语义搜索元素 → `@eN` 引用；支持多关键词（空格分隔，全部命中）与 `/正则/` |
 | `browser_shot` | 截图到文件；`annotate` 叠加 `@eN` 标签；`ref`/`full_page` |
 | `browser_wait` | `for: load\|idle\|network\|text\|ref\|gone` |
 | `browser_tabs` | `op: list\|new\|close\|switch` |
@@ -481,7 +481,7 @@ daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} 
 
 ## 25. 开发说明（实现细节与历史）
 
-> 2026-12-18 更新。M0–M4+ 已实现；测试共 209 项全绿：`smoke` 15、`plugin-smoke` 20、`m1` 33、`m2` 29、`panel-smoke` 43、`m4` 28、`m5` 19、`client-smoke` 14、`lib-smoke` 8。
+> 2026-12-18 更新。M0–M4+ 已实现；测试共 229 项全绿：`smoke` 15、`plugin-smoke` 20、`m1` 33、`m2` 29、`panel-smoke` 43、`m4` 28、`m5` 19、`client-smoke` 14、`lib-smoke` 8、`v03` 20。
 
 ### 25.5 v0.2 变更（面板重做 + 人类接管 + handoff）
 
@@ -541,3 +541,12 @@ c135fd2 fix(client): 移除右下角浮层（遮挡输入框），只保留右�
 1ad1f92 feat(client): AI 浏览器作为 Better Sidebar（DSH 右侧栏）原生标签
 6c8273f feat: dsh-ai-browser — AI 专用浏览器（开源 Chromium 内核 + 语义页面模型 + DSH 插件）
 ```
+
+
+### 25.6 v0.3 变更（5 个大更新）
+
+1. **内核/会话加固**：`window.open` / `target=_blank` 弹出的新窗口自动纳入会话标签（context level `page` 监听，`adoptPage`）；页面自己关掉（`window.close`）会从标签列表移除；内核断连时释放所有挂起确认/接管/定时器并广播 `kernel.state`；`panel.state` 带 `lastKernelDrop`；关掉最后一个标签直接停 screencast。
+2. **下载管理**：远程连接（`chromium.connect`）下 `download.path()` 不可用 → 改用 `download.saveAs()` 存到 `<data>/downloads`；`browser_downloads` 工具 + `GET /ai-browser/downloads` + 面板「下载」抽屉（文件名/状态）。
+3. **动作增强**：`dblclick` / `rightClick` / `scrollTo{ref|y|text}` / `drag{from,to,steps?}`（鼠标按下+多次 move+松开，可拖滑块）。
+4. **页面模型与提取**：`browser_read({mode:"tables"})` 提取页面表格为行文本；`read({ref})` 只看某元素文本；`browser_find` 支持多关键词（空格，全命中）与 `/正则/` 语法。
+5. **面板体验**：底部抽屉 `时间线 / 下载` 切换；确认卡片可勾选「记住（规则）」；多会话切换下拉（`/ai-browser/sessions`）；复制当前 URL；快捷键 `Alt+←/→` 后退/前进、`Ctrl+R` 刷新、`Ctrl+Enter` 接管时继续；handoff 实时倒计时。

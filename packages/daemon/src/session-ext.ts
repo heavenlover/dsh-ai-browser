@@ -15,7 +15,7 @@ function assertHttpUrl(url: string): void {
 import { paths, ensureDir } from './util/paths.ts'
 import { collectPageModel } from './model/snapshot.ts'
 import { FIND_BY_INDEX_FN, type RefEntry } from './model/inject.ts'
-import { EXTRACT_ARTICLES_FN, EXTRACT_LINKS_FN, EXTRACT_TEXT_FN, findInElements } from './read/extract.ts'
+import { EXTRACT_ARTICLES_FN, EXTRACT_LINKS_FN, EXTRACT_TABLES_FN, EXTRACT_TEXT_FN, findInElements, formatTables } from './read/extract.ts'
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms))
@@ -71,7 +71,7 @@ async function annotateSnapshot(tab: any): Promise<() => Promise<void>> {
 export function installSessionExt(SessionManager: any): void {
   const proto = SessionManager.prototype
 
-  proto.read = async function (sessionId: string, opts: { mode?: 'text' | 'links' | 'articles'; ref?: string; tab?: TabId; budget?: number }) {
+  proto.read = async function (sessionId: string, opts: { mode?: 'text' | 'links' | 'articles' | 'tables'; ref?: string; tab?: TabId; budget?: number }) {
     const s = await this.ensure(sessionId)
     const tab = this.tab(s, opts.tab)
     const mode = opts.mode ?? 'text'
@@ -86,6 +86,25 @@ export function installSessionExt(SessionManager: any): void {
       const r = (await tab.cdp.send('Runtime.evaluate', { contextId: world, expression: `(${EXTRACT_ARTICLES_FN})()`, returnByValue: true } as any)) as any
       const items = r.result?.value ?? []
       value = items.map((x: any) => (x.tag.startsWith('h') ? `\n## ${x.text}` : x.text)).join('\n').trim()
+    } else if (mode === 'tables') {
+      const r = (await tab.cdp.send('Runtime.evaluate', { contextId: world, expression: `(${EXTRACT_TABLES_FN})()`, returnByValue: true } as any)) as any
+      value = formatTables(r.result?.value ?? [])
+    } else if (opts.ref) {
+      // ref 模式：只提取该元素（及其子树）的正文（先滚进视口；过期 ref 会报 STALE_REF）
+      const steps = await import('./act/steps.ts')
+      const { entry, worldId } = await steps.resolveRef(tab, opts.ref)
+      const decl = FIND_BY_INDEX_FN.trim().replace(/^\(idx(?:,\s*gen)?\)\s*=>/, 'function(idx, gen)')
+      const res = (await tab.cdp.send('Runtime.callFunctionOn', {
+        functionDeclaration: decl, executionContextId: worldId,
+        arguments: [{ value: entry.idx }, { value: tab.snapshot?.gen ?? 0 }], returnByValue: false,
+      } as any)) as any
+      const objectId = res?.result?.objectId
+      if (!objectId) throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts.ref} 已不在页面上；请重新 snapshot`)
+      const txt = (await tab.cdp.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: `function(){ return (this.innerText || this.textContent || '').trim(); }`, returnByValue: true,
+      } as any)) as any
+      value = String(txt?.result?.value ?? '')
     } else {
       const r = (await tab.cdp.send('Runtime.evaluate', { contextId: world, expression: `(${EXTRACT_TEXT_FN})()`, returnByValue: true } as any)) as any
       value = String(r.result?.value ?? '')
@@ -330,6 +349,7 @@ export function installSessionExt(SessionManager: any): void {
       timeline,
       lastClosedAt: (s as any).lastClosedAt,
       kernelRestarts: this.kernelRestarts ?? 0,
+      lastKernelDrop: this.lastKernelDrop ?? null,
     }
   }
 
@@ -431,6 +451,30 @@ export function installSessionExt(SessionManager: any): void {
     const n = s?.resumeNote
     if (s) s.resumeNote = undefined
     return n ?? null
+  }
+
+  /** 下载列表（browser_downloads / 面板）。最近的在前。 */
+  proto.downloads = function (sessionId: string, limit = 30) {
+    const s = this.sessions.get(sessionId)
+    if (!s) return { items: [], total: 0 }
+    const items = [...(s.downloads ?? [])].slice(-limit).reverse()
+    return { items, total: s.downloads?.length ?? 0 }
+  }
+
+  /** 所有活跃会话摘要（面板多会话切换器）。 */
+  proto.sessionsList = function () {
+    const out: any[] = []
+    for (const s of this.sessions.values()) {
+      let url = '', title = ''
+      try { url = s.activeTab?.page.url() ?? '' ; title = (s.activeTab?.page as any)?._lastTitle ?? '' } catch { /* ignore */ }
+      out.push({
+        sessionId: s.sessionId, paused: s.paused, tabs: s.tabs.length, activeTab: s.activeTab?.id, url, title,
+        toolCalls: s.toolCalls, humanActions: s.humanActions ?? 0, lastUsedAt: s.lastUsedAt, createdAt: s.createdAt,
+        handoff: s.handoff ? { reason: s.handoff.reason } : null, pendingConfirms: s.pendingConfirms.size,
+      })
+    }
+    out.sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    return { sessions: out, kernelRestarts: this.kernelRestarts ?? 0, active: this.sessions.size }
   }
 }
 

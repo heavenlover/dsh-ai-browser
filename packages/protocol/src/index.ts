@@ -101,6 +101,8 @@ export interface OpenResult {
 /** `browser_act` 的步骤类型。 */
 export type ActStep =
   | { type: 'click'; ref: string; button?: 'left' | 'right' | 'middle' }
+  | { type: 'dblclick'; ref: string }
+  | { type: 'rightClick'; ref: string }
   | { type: 'fill'; ref: string; text: string }
   | { type: 'type'; ref: string; text: string; submit?: boolean }
   | { type: 'select'; ref: string; value: string }
@@ -108,6 +110,8 @@ export type ActStep =
   | { type: 'hover'; ref: string }
   | { type: 'press'; ref?: string; key: string }
   | { type: 'scroll'; ref?: string; dy?: number; dx?: number }
+  | { type: 'scrollTo'; ref?: string; y?: number; x?: number; text?: string }
+  | { type: 'drag'; from: string; to: string; steps?: number }
   | { type: 'upload'; ref: string; paths: string[] }
   | { type: 'back' | 'forward' | 'reload' }
 
@@ -182,6 +186,9 @@ export type PushEvent =
   | { event: 'page.action'; params: { sessionId: string; tab: TabId; step: ActStep; result: StepResult; ts: number } }
   | { event: 'session.confirm'; params: { sessionId: string; requestId: string; summary: string } }
   | { event: 'session.state'; params: { sessionId: string; paused: boolean } }
+  | { event: 'session.handoff'; params: { sessionId: string; requestId: string; reason: string; note?: string; deadlineAt?: number } }
+  | { event: 'page.human'; params: { sessionId: string; tab: TabId; count: number; ts: number } }
+  | { event: 'kernel.state'; params: { restarts: number; ts: number } }
 
 /** 渲染给模型的状态头（用于 system-prompt/assemble 动态段）。 */
 export function formatStateLine(info: {

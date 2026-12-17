@@ -133,6 +133,15 @@ window.__ModuleLoader__.load({
 .aib-kbd{display:inline-block;padding:0 4px;border-radius:4px;border:1px solid var(--aib-line2);background:var(--aib-bg3);font-size:10.5px;font-family:ui-monospace,monospace}
 .aib-sr{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px}
 .aib-caret{display:inline-flex;gap:4px}
+.aib-sel{height:26px;border-radius:7px;border:1px solid var(--aib-line);background:var(--aib-bg3);color:var(--aib-text);font:inherit;font-size:11.5px;padding:0 4px;max-width:130px;outline:none;cursor:pointer}
+.aib-sel:focus{border-color:var(--aib-acc)}
+.aib-dl{display:flex;gap:6px;align-items:center;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aib-dl .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.aib-dl .s{flex:none;font-size:10.5px;color:var(--aib-faint)}
+.aib-dl.done .s{color:#9df2c4}.aib-dl.failed .s{color:#fca5a5}
+.aib-chk{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;color:var(--aib-dim);cursor:pointer;user-select:none}
+.aib-toast{position:absolute;left:50%;transform:translateX(-50%);top:10px;padding:4px 10px;border-radius:999px;background:rgba(20,24,34,.92);color:var(--aib-text);border:1px solid var(--aib-line2);font-size:11.5px;pointer-events:none;z-index:5;animation:aibfade 1.6s ease forwards}
+@keyframes aibfade{0%{opacity:0}12%{opacity:1}80%{opacity:1}100%{opacity:0}}
 `
       const el = document.createElement('style')
       el.id = STYLE_ID
@@ -149,6 +158,8 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('')
       const [frame, setFrame] = React.useState(null) // { url, tab, seq, ts }
       const [frameError, setFrameError] = React.useState('')
+      const [downloads, setDownloads] = React.useState([])
+      const [sessions, setSessions] = React.useState([])
       const seqByTabRef = React.useRef({}) // tabId -> last seq
       const urlByTabRef = React.useRef({}) // tabId -> objectURL
       const sessionRef = React.useRef(fixedSid || '')
@@ -179,7 +190,9 @@ window.__ModuleLoader__.load({
             setState(st)
             setError('')
             if (!fixedSid && !sessionRef.current && st && st.sessionId) sessionRef.current = st.sessionId
-          } catch (e) {
+            const tgt = (st && st.sessionId) || sessionRef.current || ''
+            if (tgt) { try { const d = await getJson('/ai-browser/downloads?limit=20&sessionId=' + encodeURIComponent(tgt)); if (!stop) setDownloads((d && d.items) || []) } catch { /* ignore */ } }
+            try { const ss = await getJson('/ai-browser/sessions'); if (!stop) setSessions((ss && ss.sessions) || []) } catch { /* ignore */ }          } catch (e) {
             if (!stop) setError(String((e && e.message) || e))
           }
         }
@@ -296,7 +309,7 @@ window.__ModuleLoader__.load({
           return r
         } catch (e) { setError(String((e && e.message) || e)) }
       }
-      return { state, error, setError, frame, frameError, cmd, postInput, nav, refresh: () => refreshRef.current() }
+      return { state, error, setError, frame, frameError, cmd, postInput, nav, downloads, sessions, refresh: () => refreshRef.current() }
     }
 
     // ---- 状态文案 ----
@@ -326,6 +339,7 @@ window.__ModuleLoader__.load({
       plus: ['M12 5v14', 'M5 12h14'],
       cursor: ['M5 3l7 18 2.5-7.5L22 11z'],
       shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+      copy: ['M9 9h10v10H9z', 'M5 15V5h10'],
       chevDown: ['M6 9l6 6 6-6'],
       chevRight: ['M9 6l6 6-6 6'],
     }
@@ -510,11 +524,16 @@ window.__ModuleLoader__.load({
     // ---- 面板主体（右侧栏） ----
     function BrowserBody(props) {
       // props: { sessionId?: string, visible?: boolean, tall?: boolean, header?: boolean }
-      const { state, error, setError, frame, cmd, postInput, nav } = useBrowserState({ sessionId: props.sessionId, visible: props.visible })
+      const { state, error, setError, frame, cmd, postInput, nav, downloads, sessions } = useBrowserState({ sessionId: props.sessionId, visible: props.visible })
       const [noteText, setNoteText] = React.useState('')
       const [timelineOpen, setTimelineOpen] = React.useState(false)
+      const [drawerTab, setDrawerTab] = React.useState('timeline')
       const [urlText, setUrlText] = React.useState('')
       const [urlFocused, setUrlFocused] = React.useState(false)
+      const [rememberConfirm, setRememberConfirm] = React.useState(false)
+      const [toast, setToast] = React.useState('')
+      const [now, setNow] = React.useState(Date.now())
+      const showToast = (t) => { setToast(t); setTimeout(() => setToast(''), 1600) }
       const exists = !!(state && state.exists)
       const paused = !!(state && state.paused)
       const tabs = (state && state.tabs) || []
@@ -531,6 +550,25 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!urlFocused) setUrlText((activeTabInfo && activeTabInfo.url) || '')
       }, [activeTabInfo && activeTabInfo.url, urlFocused])
+      // handoff 倒计时
+      React.useEffect(() => {
+        if (!handoff || !handoff.deadlineAt) return
+        const t = setInterval(() => setNow(Date.now()), 500)
+        return () => clearInterval(t)
+      }, [!!handoff, handoff && handoff.deadlineAt])
+      // 面板快捷键：Ctrl/Cmd+Enter = 接管时继续；Alt+←/→ = 后退/前进；Ctrl/Cmd+R = 刷新
+      React.useEffect(() => {
+        const onKey = (e) => {
+          const tgt = e.target
+          if (tgt && (tgt.tagName === 'TEXTAREA' || tgt.tagName === 'INPUT')) return
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && handoff) { e.preventDefault(); const n = noteText; setNoteText(''); cmd('resume', n ? { note: n } : undefined) }
+          else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); nav('back') }
+          else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); nav('forward') }
+          else if ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); nav('reload') }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [!!handoff, noteText, activeTab])
 
       const submitUrl = (e) => {
         if (e) e.preventDefault()
@@ -541,6 +579,7 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', { className: 'aib-root' },
+        toast ? h('div', { className: 'aib-toast' }, toast) : null,
         // 顶栏
         h('div', { className: 'aib-head' },
           h('span', { className: 'aib-dot ' + sv.dot, title: sv.text }),
@@ -563,7 +602,8 @@ window.__ModuleLoader__.load({
             h('textarea', { value: noteText, onChange: (e) => setNoteText(e.target.value), placeholder: '可选备注（告诉 AI 你做了什么，例如：已登录 / 已过验证码）', 'aria-label': '接管备注' }),
             h('div', { style: { display: 'flex', gap: 6, marginTop: 6 } },
               h('button', { className: 'aib-btn primary', onClick: () => { const n = noteText; setNoteText(''); cmd('resume', n ? { note: n } : undefined) } }, h(Ic, { path: ICON.play, size: 12 }), '已完成，继续'),
-              handoff.deadlineAt ? h('span', { style: { alignSelf: 'center', color: 'var(--aib-dim)', fontSize: 11 } }, `超时 ${Math.max(0, Math.round((handoff.deadlineAt - Date.now()) / 1000))}s 后自动恢复`) : null,
+              handoff.deadlineAt ? h('span', { style: { alignSelf: 'center', color: 'var(--aib-dim)', fontSize: 11 } }, `超时 ${Math.max(0, Math.round((handoff.deadlineAt - now) / 1000))}s 后自动恢复`) : null,
+              h('span', { style: { alignSelf: 'center', color: 'var(--aib-faint)', fontSize: 10.5 } }, 'Ctrl+Enter'),
             ),
           ),
         ) : null,
@@ -595,30 +635,43 @@ window.__ModuleLoader__.load({
             h('button', { className: 'aib-btn icon ghost', title: '刷新', 'aria-label': '刷新', onClick: () => nav('reload') }, h(Ic, { path: ICON.reload, size: 13 })),
             h('form', { onSubmit: submitUrl, style: { flex: 1, minWidth: 0, display: 'flex' } },
               h('input', { className: 'aib-url', value: urlText, onChange: (e) => setUrlText(e.target.value), onFocus: () => setUrlFocused(true), onBlur: () => setUrlFocused(false), spellCheck: false, placeholder: '输入网址后回车导航', 'aria-label': '地址栏' })),
+            h('button', { className: 'aib-btn icon ghost', title: '复制当前 URL', 'aria-label': '复制当前 URL', onClick: () => { const u = (activeTabInfo && activeTabInfo.url) || urlText; try { navigator.clipboard && navigator.clipboard.writeText(u) } catch { /* ignore */ } showToast('已复制 URL') } }, h(Ic, { path: ICON.copy, size: 13 })),
           ),
-          // 敏感确认
+          // 敏感确认（可勾选「记住」：同规则本会话不再询问）
           ...confirms.map((c) => h('div', { key: c.requestId, className: 'aib-confirm', role: 'alert' },
             h('div', null, '⚠ AI 请求执行敏感动作：' + c.summary),
-            h('div', { style: { display: 'flex', gap: 6 } },
-              h('button', { className: 'aib-btn primary', onClick: () => cmd('confirm', { requestId: c.requestId, approve: true }) }, '允许'),
-              h('button', { className: 'aib-btn danger', onClick: () => cmd('confirm', { requestId: c.requestId, approve: false }) }, '拒绝')))),
+            h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+              h('button', { className: 'aib-btn primary', onClick: () => cmd('confirm', { requestId: c.requestId, approve: true, ...(rememberConfirm ? { remember: 'allow' } : {}) }) }, '允许'),
+              h('button', { className: 'aib-btn danger', onClick: () => cmd('confirm', { requestId: c.requestId, approve: false, ...(rememberConfirm ? { remember: 'deny' } : {}) }) }, '拒绝'),
+              h('label', { className: 'aib-chk', title: `本会话内同规则（${c.rule || '?'}）都按这次的选择，不再询问` },
+                h('input', { type: 'checkbox', checked: rememberConfirm, onChange: (e) => setRememberConfirm(e.target.checked) }), `记住（${c.rule || '规则'}）`)))),
           // 舞台
           h('div', { className: 'aib-stage-wrap' },
             h(Stage, { frame, viewport, inputEnabled, postInput, paused, handoff: !!handoff, placeholder: '等待画面…' }),
           )
         ),
-        // 时间线抽屉
+        // 底部抽屉：时间线 / 下载
         exists ? h('div', { className: 'aib-drawer' },
-          h('div', { className: 'aib-drawer-h', onClick: () => setTimelineOpen((v) => !v), role: 'button', 'aria-expanded': timelineOpen },
-            h(Ic, { path: timelineOpen ? ICON.chevDown : ICON.chevRight, size: 12 }), `时间线（${timeline.length}）`,
+          h('div', { className: 'aib-drawer-h', role: 'button', 'aria-expanded': timelineOpen, onClick: () => setTimelineOpen((v) => !v) },
+            h(Ic, { path: timelineOpen ? ICON.chevDown : ICON.chevRight, size: 12 }),
+            h('span', { style: { color: drawerTab === 'timeline' ? 'var(--aib-text)' : 'var(--aib-dim)', fontWeight: drawerTab === 'timeline' ? 600 : 400 }, onClick: (e) => { e.stopPropagation(); setDrawerTab('timeline') } }, `时间线（${timeline.length}）`),
+            h('span', { style: { color: 'var(--aib-faint)' } }, '·'),
+            h('span', { style: { color: drawerTab === 'downloads' ? 'var(--aib-text)' : 'var(--aib-dim)', fontWeight: drawerTab === 'downloads' ? 600 : 400 }, onClick: (e) => { e.stopPropagation(); setDrawerTab('downloads'); setTimelineOpen(true) } }, `下载（${downloads.length}）`),
             h('span', { style: { flex: 1 } }),
-            state && state.kernelRestarts ? h('span', { style: { color: 'var(--aib-warn)' } }, `内核重启 ${state.kernelRestarts}`) : null,
+            state && state.kernelRestarts ? h('span', { style: { color: 'var(--aib-warn)' }, title: state.lastKernelDrop ? `最近一次：${new Date(state.lastKernelDrop.ts).toLocaleTimeString()}` : '' }, `内核重启 ${state.kernelRestarts}`) : null,
           ),
           timelineOpen ? h('div', { className: 'aib-drawer-b' },
-            ...timeline.slice(-30).reverse().map((e) => h('div', { key: e.seq, className: 'aib-tl ' + (e.kind || '') },
-              h('span', { className: 'seq' }, '#' + e.seq),
-              h('span', { className: 'txt' }, `${e.kind === 'human' ? '👤 ' : ''}${e.text}`))),
-            !timeline.length ? h('div', { style: { color: 'var(--aib-faint)' } }, '（暂无事件）') : null,
+            drawerTab === 'downloads'
+              ? (downloads.length
+                ? downloads.map((d) => h('div', { key: d.id, className: 'aib-dl ' + d.state, title: d.path || d.error || '' },
+                    h('span', { className: 'n' }, d.suggestedFilename || '（未命名）'),
+                    h('span', { className: 's' }, d.state === 'done' ? '已保存' : d.state === 'failed' ? '失败' : '下载中')))
+                : h('div', { style: { color: 'var(--aib-faint)' } }, '（本会话还没有下载）'))
+              : h(React.Fragment, null,
+                ...timeline.slice(-30).reverse().map((e) => h('div', { key: e.seq, className: 'aib-tl ' + (e.kind || '') },
+                  h('span', { className: 'seq' }, '#' + e.seq),
+                  h('span', { className: 'txt' }, `${e.kind === 'human' ? '👤 ' : ''}${e.text}`))),
+                !timeline.length ? h('div', { style: { color: 'var(--aib-faint)' } }, '（暂无事件）') : null),
           ) : null,
         ) : null,
       )

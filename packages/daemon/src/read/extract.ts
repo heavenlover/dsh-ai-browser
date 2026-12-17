@@ -64,34 +64,95 @@ export const EXTRACT_ARTICLES_FN = String.raw`() => {
   return ps.filter(x => { const k = x.text.slice(0, 80); if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 200);
 }`
 
-/** 在已采集的页面模型里按文本搜索（语义搜索：名称/文本包含 query，大小写不敏感，按精确>前缀>包含排序）。 */
+/** 在已采集的页面模型里按文本搜索：支持多关键词（空格分隔，全部命中优先）、/正则/ 语法；打分 精确>前缀>包含>文本。 */
 export function findInElements(
   elements: Array<{ i: number; role: string; name: string; text?: string; interactive?: boolean; isText?: boolean; frameId: string; framePath?: string }>,
   query: string,
   limit = 10,
 ): Array<{ ref: string; role: string; name: string; context?: string }> {
-  const q = query.trim().toLowerCase()
-  if (!q) return []
-  const scored = elements
-    .map((e) => {
-      const name = (e.name || '').toLowerCase()
-      const text = (e.text || '').toLowerCase()
-      let score = 0
-      if (name === q) score = 100
-      else if (name.startsWith(q)) score = 80
-      else if (name.includes(q)) score = 60
-      else if (text.includes(q)) score = 40
-      if (score && e.interactive) score += 10
-      if (score && e.role === 'link') score += 5
-      return { e, score }
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
+  const raw = query.trim()
+  if (!raw) return []
+  let re: RegExp | undefined
+  let terms: string[]
+  const m = raw.match(new RegExp("^/(.*)/([a-z]*)$"))
+  if (m) {
+    try { re = new RegExp(m[1], m[2].includes('i') ? m[2] : m[2] + 'i') } catch { re = undefined }
+    terms = []
+  } else {
+    terms = raw.toLowerCase().split(/\s+/).filter(Boolean)
+  }
+  const q = raw.toLowerCase()
+  const scoreOf = (e: any): number => {
+    const name = (e.name || '').toLowerCase()
+    const text = (e.text || '').toLowerCase()
+    let score = 0
+    if (re) {
+      if (re.test(e.name || '') || re.test(e.text || '')) score = 60
+      else if (re.test(text) || re.test(name)) score = 40
+    } else if (terms.length) {
+      // 所有词都要命中（名称或文本任一）
+      const hay = name + ' ' + text
+      if (terms.every((t) => hay.includes(t))) {
+        if (name === q) score = 100
+        else if (name.startsWith(q)) score = 80
+        else if (name.includes(q)) score = 60
+        else score = 45
+      } else if (terms.length === 1) {
+        if (name === q) score = 100
+        else if (name.startsWith(q)) score = 80
+        else if (name.includes(q)) score = 60
+        else if (text.includes(q)) score = 40
+      }
+    }
+    if (score && e.interactive) score += 10
+    if (score && e.role === 'link') score += 5
+    return score
+  }
+  const scored = elements.map((e) => ({ e, score: scoreOf(e) })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit)
   return scored.map(({ e }) => ({
-    ref: `@e${e.i + 1}`,
+    ref: '@e' + (e.i + 1),
     role: e.role,
     name: e.name,
-    context: e.isText && e.text ? e.text.replace(/\s+/g, ' ').slice(0, 120) : undefined,
+    context: e.isText && e.text ? e.text.replace(/s+/g, ' ').slice(0, 120) : undefined,
   }))
+}
+
+/** 提取表格（tables 模式）：返回 [{ rows: string[][], caption? }]，按行数排序、最多 10 张、每张最多 200 行。 */
+export const EXTRACT_TABLES_FN = String.raw`() => {
+  const out = [];
+  const visible = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 };
+  const cellText = (c) => (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const visit = (rootEl) => {
+    for (const t of rootEl.querySelectorAll ? rootEl.querySelectorAll('table') : []) {
+      if (!visible(t)) continue;
+      const rows = [];
+      const trs = t.querySelectorAll('tr');
+      for (const tr of trs) {
+        const cells = [...tr.querySelectorAll('th,td')].map(cellText);
+        if (cells.some(x => x)) rows.push(cells);
+        if (rows.length >= 200) break;
+      }
+      if (rows.length) {
+        const cap = t.querySelector('caption');
+        out.push({ rows, caption: cap ? cellText(cap) : '' });
+      }
+    }
+    for (const el of rootEl.querySelectorAll ? rootEl.querySelectorAll('*') : []) if (el.shadowRoot) visit(el.shadowRoot);
+  };
+  visit(document.body);
+  out.sort((a, b) => b.rows.length - a.rows.length);
+  return out.slice(0, 10);
+}`
+
+/** 格式化表格为紧凑文本（每行用 | 分隔）。 */
+export function formatTables(tables: Array<{ rows: string[][]; caption?: string }>): string {
+  if (!tables?.length) return '（页面上没有可见的表格）'
+  const parts: string[] = []
+  tables.forEach((t, i) => {
+    const lines: string[] = []
+    lines.push(`## 表格 ${i + 1}${t.caption ? '：' + t.caption : ''}（${t.rows.length} 行）`)
+    for (const row of t.rows) lines.push('| ' + row.map((c) => c.replace(/\|/g, '\|')).join(' | ') + ' |')
+    parts.push(lines.join('\n'))
+  })
+  return parts.join('\n\n')
 }

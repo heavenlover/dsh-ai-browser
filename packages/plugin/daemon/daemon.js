@@ -3847,6 +3847,67 @@ async function performStep(ctx) {
       await clickAt(tab, r.x, r.y, step.button ?? "left");
       return { rebound };
     }
+    case "dblclick": {
+      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
+      const r = await scrollIntoViewAndRect(tab, entry, worldId);
+      if (r.disabled)
+        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法双击`);
+      await clickAt(tab, r.x, r.y, "left", 1);
+      await sleep(40);
+      await clickAt(tab, r.x, r.y, "left", 2);
+      return { rebound };
+    }
+    case "rightClick": {
+      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
+      const r = await scrollIntoViewAndRect(tab, entry, worldId);
+      await clickAt(tab, r.x, r.y, "right");
+      return { rebound };
+    }
+    case "scrollTo": {
+      if (step.ref) {
+        const { entry, worldId } = await resolveRef(tab, step.ref);
+        await scrollIntoViewAndRect(tab, entry, worldId);
+        return {};
+      }
+      if (step.text) {
+        const ok = await tab.page.evaluate((t) => {
+          const all = document.querySelectorAll("p,li,h1,h2,h3,h4,h5,h6,span,a,div,td,th,article,section");
+          for (const el of all) {
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && el.innerText && el.innerText.includes(t)) {
+              el.scrollIntoView({ block: "center", behavior: "instant" });
+              return true;
+            }
+          }
+          return false;
+        }, step.text).catch(() => false);
+        if (!ok)
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `页面上找不到包含 ${JSON.stringify(step.text)} 的可见元素`);
+        return {};
+      }
+      const y = Number(step.y ?? 0), x = Number(step.x ?? 0);
+      await tab.page.evaluate((tx, ty) => window.scrollTo(tx, ty), x, y).catch(() => {});
+      return {};
+    }
+    case "drag": {
+      const a = await resolveRef(tab, step.from);
+      const b = await resolveRef(tab, step.to);
+      const ra = await scrollIntoViewAndRect(tab, a.entry, a.worldId);
+      const rb0 = await scrollIntoViewAndRect(tab, b.entry, b.worldId);
+      const ra2 = await scrollIntoViewAndRect(tab, a.entry, a.worldId);
+      const rb2 = await scrollIntoViewAndRect(tab, b.entry, b.worldId);
+      const steps = Math.max(2, Math.min(Number(step.steps ?? 12), 40));
+      const { x: sx, y: sy } = ra2, { x: ex, y: ey } = rb2;
+      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy, button: "none", buttons: 0 });
+      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1;i <= steps; i++) {
+        const t = i / steps;
+        await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sx + (ex - sx) * t, y: sy + (ey - sy) * t, button: "left", buttons: 1 });
+        await sleep(12);
+      }
+      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", buttons: 0, clickCount: 1 });
+      return { rebound: a.rebound || b.rebound };
+    }
     case "fill":
     case "type": {
       const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
@@ -4366,7 +4427,7 @@ var init_trace = __esm(() => {
 // packages/daemon/src/main.ts
 import { existsSync as existsSync5, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 import { createServer } from "node:http";
 
 // node_modules/.bun/ws@8.23.3/node_modules/ws/wrapper.mjs
@@ -4771,6 +4832,8 @@ function installScreencast(state, cdp, onFrame) {
 
 // packages/daemon/src/session.ts
 init_policy();
+init_paths();
+import { join as join6 } from "node:path";
 import { randomBytes } from "node:crypto";
 
 // packages/daemon/src/session-ext.ts
@@ -4837,33 +4900,108 @@ var EXTRACT_ARTICLES_FN = String.raw`() => {
   return ps.filter(x => { const k = x.text.slice(0, 80); if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 200);
 }`;
 function findInElements(elements, query, limit = 10) {
-  const q = query.trim().toLowerCase();
-  if (!q)
+  const raw = query.trim();
+  if (!raw)
     return [];
-  const scored = elements.map((e) => {
+  let re;
+  let terms;
+  const m = raw.match(new RegExp("^/(.*)/([a-z]*)$"));
+  if (m) {
+    try {
+      re = new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i");
+    } catch {
+      re = undefined;
+    }
+    terms = [];
+  } else {
+    terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
+  }
+  const q = raw.toLowerCase();
+  const scoreOf = (e) => {
     const name = (e.name || "").toLowerCase();
     const text = (e.text || "").toLowerCase();
     let score = 0;
-    if (name === q)
-      score = 100;
-    else if (name.startsWith(q))
-      score = 80;
-    else if (name.includes(q))
-      score = 60;
-    else if (text.includes(q))
-      score = 40;
+    if (re) {
+      if (re.test(e.name || "") || re.test(e.text || ""))
+        score = 60;
+      else if (re.test(text) || re.test(name))
+        score = 40;
+    } else if (terms.length) {
+      const hay = name + " " + text;
+      if (terms.every((t) => hay.includes(t))) {
+        if (name === q)
+          score = 100;
+        else if (name.startsWith(q))
+          score = 80;
+        else if (name.includes(q))
+          score = 60;
+        else
+          score = 45;
+      } else if (terms.length === 1) {
+        if (name === q)
+          score = 100;
+        else if (name.startsWith(q))
+          score = 80;
+        else if (name.includes(q))
+          score = 60;
+        else if (text.includes(q))
+          score = 40;
+      }
+    }
     if (score && e.interactive)
       score += 10;
     if (score && e.role === "link")
       score += 5;
-    return { e, score };
-  }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
+    return score;
+  };
+  const scored = elements.map((e) => ({ e, score: scoreOf(e) })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
   return scored.map(({ e }) => ({
-    ref: `@e${e.i + 1}`,
+    ref: "@e" + (e.i + 1),
     role: e.role,
     name: e.name,
-    context: e.isText && e.text ? e.text.replace(/\s+/g, " ").slice(0, 120) : undefined
+    context: e.isText && e.text ? e.text.replace(/s+/g, " ").slice(0, 120) : undefined
   }));
+}
+var EXTRACT_TABLES_FN = String.raw`() => {
+  const out = [];
+  const visible = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 };
+  const cellText = (c) => (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const visit = (rootEl) => {
+    for (const t of rootEl.querySelectorAll ? rootEl.querySelectorAll('table') : []) {
+      if (!visible(t)) continue;
+      const rows = [];
+      const trs = t.querySelectorAll('tr');
+      for (const tr of trs) {
+        const cells = [...tr.querySelectorAll('th,td')].map(cellText);
+        if (cells.some(x => x)) rows.push(cells);
+        if (rows.length >= 200) break;
+      }
+      if (rows.length) {
+        const cap = t.querySelector('caption');
+        out.push({ rows, caption: cap ? cellText(cap) : '' });
+      }
+    }
+    for (const el of rootEl.querySelectorAll ? rootEl.querySelectorAll('*') : []) if (el.shadowRoot) visit(el.shadowRoot);
+  };
+  visit(document.body);
+  out.sort((a, b) => b.rows.length - a.rows.length);
+  return out.slice(0, 10);
+}`;
+function formatTables(tables) {
+  if (!tables?.length)
+    return "（页面上没有可见的表格）";
+  const parts = [];
+  tables.forEach((t, i) => {
+    const lines = [];
+    lines.push(`## 表格 ${i + 1}${t.caption ? "：" + t.caption : ""}（${t.rows.length} 行）`);
+    for (const row of t.rows)
+      lines.push("| " + row.map((c) => c.replace(/\|/g, "|")).join(" | ") + " |");
+    parts.push(lines.join(`
+`));
+  });
+  return parts.join(`
+
+`);
 }
 
 // packages/daemon/src/session-ext.ts
@@ -4947,6 +5085,28 @@ function installSessionExt(SessionManager) {
       value = items.map((x) => x.tag.startsWith("h") ? `
 ## ${x.text}` : x.text).join(`
 `).trim();
+    } else if (mode === "tables") {
+      const r = await tab.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_TABLES_FN})()`, returnByValue: true });
+      value = formatTables(r.result?.value ?? []);
+    } else if (opts.ref) {
+      const steps = await Promise.resolve().then(() => (init_steps(), {}));
+      const { entry, worldId } = await resolveRef(tab, opts.ref);
+      const decl = FIND_BY_INDEX_FN.trim().replace(/^\(idx(?:,\s*gen)?\)\s*=>/, "function(idx, gen)");
+      const res = await tab.cdp.send("Runtime.callFunctionOn", {
+        functionDeclaration: decl,
+        executionContextId: worldId,
+        arguments: [{ value: entry.idx }, { value: tab.snapshot?.gen ?? 0 }],
+        returnByValue: false
+      });
+      const objectId = res?.result?.objectId;
+      if (!objectId)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts.ref} 已不在页面上；请重新 snapshot`);
+      const txt = await tab.cdp.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: `function(){ return (this.innerText || this.textContent || '').trim(); }`,
+        returnByValue: true
+      });
+      value = String(txt?.result?.value ?? "");
     } else {
       const r = await tab.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_TEXT_FN})()`, returnByValue: true });
       value = String(r.result?.value ?? "");
@@ -5198,7 +5358,8 @@ function installSessionExt(SessionManager) {
       policy: s.policy,
       timeline,
       lastClosedAt: s.lastClosedAt,
-      kernelRestarts: this.kernelRestarts ?? 0
+      kernelRestarts: this.kernelRestarts ?? 0,
+      lastKernelDrop: this.lastKernelDrop ?? null
     };
   };
   proto.input = async function(sessionId, opts) {
@@ -5320,6 +5481,39 @@ function installSessionExt(SessionManager) {
       s.resumeNote = undefined;
     return n ?? null;
   };
+  proto.downloads = function(sessionId, limit = 30) {
+    const s = this.sessions.get(sessionId);
+    if (!s)
+      return { items: [], total: 0 };
+    const items = [...s.downloads ?? []].slice(-limit).reverse();
+    return { items, total: s.downloads?.length ?? 0 };
+  };
+  proto.sessionsList = function() {
+    const out = [];
+    for (const s of this.sessions.values()) {
+      let url = "", title = "";
+      try {
+        url = s.activeTab?.page.url() ?? "";
+        title = s.activeTab?.page?._lastTitle ?? "";
+      } catch {}
+      out.push({
+        sessionId: s.sessionId,
+        paused: s.paused,
+        tabs: s.tabs.length,
+        activeTab: s.activeTab?.id,
+        url,
+        title,
+        toolCalls: s.toolCalls,
+        humanActions: s.humanActions ?? 0,
+        lastUsedAt: s.lastUsedAt,
+        createdAt: s.createdAt,
+        handoff: s.handoff ? { reason: s.handoff.reason } : null,
+        pendingConfirms: s.pendingConfirms.size
+      });
+    }
+    out.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    return { sessions: out, kernelRestarts: this.kernelRestarts ?? 0, active: this.sessions.size };
+  };
 }
 function summarizeHumanInput(events) {
   const kinds = new Map;
@@ -5408,13 +5602,33 @@ class SessionManager {
   kernel;
   pushEvent;
   kernelRestarts = 0;
+  lastKernelDrop;
   constructor(kernel, events) {
     this.kernel = kernel;
     this.pushEvent = events;
     kernel.onDisconnected = () => {
       this.kernelRestarts++;
+      this.lastKernelDrop = { ts: Date.now(), reason: "kernel disconnected" };
       const ids = [...this.sessions.keys()];
+      for (const id of ids) {
+        const s = this.sessions.get(id);
+        if (!s)
+          continue;
+        for (const [rid, p] of s.pendingConfirms) {
+          try {
+            p.resolve(false);
+          } catch {}
+          s.pendingConfirms.delete(rid);
+        }
+        this.settleHandoff(s, { resumed: false });
+        for (const t of s.tabs) {
+          try {
+            t.screencastCtl.release();
+          } catch {}
+        }
+      }
       this.sessions.clear();
+      this.pushEvent?.({ event: "kernel.state", params: { restarts: this.kernelRestarts, ts: Date.now() } });
       for (const id of ids)
         this.pushEvent?.({ event: "session.state", params: { sessionId: id, paused: false, kernelRestarted: true, dropped: true } });
     };
@@ -5455,7 +5669,8 @@ class SessionManager {
       tabCounter: 0,
       policy: defaultPolicy(),
       pendingConfirms: new Map,
-      humanActions: 0
+      humanActions: 0,
+      downloads: []
     };
     this.sessions.set(sessionId, s);
     return s;
@@ -5477,6 +5692,7 @@ class SessionManager {
         t.screencastCtl.release();
       } catch {}
     }
+    s.lastClosedAt = Date.now();
     try {
       await s.context.close();
     } catch {}
@@ -5502,7 +5718,27 @@ class SessionManager {
     }
   }
   async newTab(s, url) {
-    const page = await this.kernel.newPage(s.context);
+    const creating = this.__creatingPages ??= new Set;
+    const pagePromise = this.kernel.newPage(s.context);
+    const page = await pagePromise;
+    creating.add(page);
+    setTimeout(() => creating.delete(page), 1500);
+    return this.bindPage(s, page, url);
+  }
+  async adoptPage(s, page) {
+    if (s.tabs.some((x) => x.page === page))
+      return;
+    try {
+      if (page.isClosed?.())
+        return;
+    } catch {}
+    try {
+      return await this.bindPage(s, page);
+    } catch {
+      return;
+    }
+  }
+  async bindPage(s, page, url) {
     const cdp = await this.kernel.cdp(page);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
@@ -5526,7 +5762,30 @@ class SessionManager {
       sc.active = false;
       sc.frame = undefined;
       sc.refCount = 0;
+      const idx = s.tabs.indexOf(tab);
+      if (idx >= 0) {
+        s.tabs.splice(idx, 1);
+        if (s.activeTab === tab)
+          s.activeTab = s.tabs[s.tabs.length - 1];
+        this.pushEvent?.({ event: "session.state", params: { sessionId: s.sessionId, paused: s.paused, tabs: s.tabs.length } });
+      }
     });
+    const onContextPage = (p) => {
+      if (s.tabs.some((x) => x.page === p))
+        return;
+      if (this.__creatingPages?.has(p))
+        return;
+      this.adoptPage(s, p).catch(() => {});
+    };
+    if (!s.__contextHooked) {
+      s.__contextHooked = true;
+      s.context.on?.("page", onContextPage);
+      s.context.once?.("close", () => {
+        try {
+          s.context.off?.("page", onContextPage);
+        } catch {}
+      });
+    }
     attachTabEvents({ ...tab, onNavigate: () => {
       tab.snapshot = undefined;
     } }, cdp);
@@ -5541,11 +5800,40 @@ class SessionManager {
     });
     page.on("download", (d) => {
       (async () => {
+        const rec = { id: randomBytes(4).toString("hex"), ts: Date.now(), tab: tab.id, suggestedFilename: d.suggestedFilename(), url: String(d.url?.() ?? ""), state: "pending" };
+        s.downloads.push(rec);
+        if (s.downloads.length > 100)
+          s.downloads.splice(0, s.downloads.length - 100);
         try {
-          const p = await d.path();
-          tab.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: String(p) };
+          const base = paths().downloads;
+          ensureDir(base);
+          const safe = String(d.suggestedFilename() || "download").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 120);
+          const out = join6(base, `${Date.now()}-${rec.id}-${safe}`);
+          let p;
+          let failure;
+          try {
+            const dl = await d.path?.();
+            p = dl ? String(dl) : undefined;
+          } catch (e1) {
+            failure = String(e1?.message ?? e1);
+          }
+          if (!p) {
+            await d.saveAs(out);
+            p = out;
+            failure = undefined;
+          }
+          tab.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: p };
+          rec.path = p;
+          rec.state = "done";
+          try {
+            rec.bytes = (await import("node:fs")).statSync(p).size;
+          } catch {}
           tab.journal.push("download", `${d.suggestedFilename()} → ${p}`);
-        } catch {}
+        } catch (e) {
+          rec.state = "failed";
+          rec.error = String(e?.message ?? e);
+          tab.journal.push("download", `${d.suggestedFilename()} 失败：${rec.error}`);
+        }
       })();
     });
     page.on("framenavigated", () => {
@@ -5921,17 +6209,26 @@ class SessionManager {
     else if (op === "close") {
       const t = this.tab(s, arg?.tab);
       s.tabs = s.tabs.filter((x) => x !== t);
-      if (s.activeTab === t)
+      if (s.activeTab === t) {
         s.activeTab = s.tabs[s.tabs.length - 1];
+        if (s.activeTab) {
+          try {
+            await s.activeTab.page.bringToFront();
+          } catch {}
+        }
+      }
       t.closedAt = Date.now();
       try {
         t.screencastCtl.release();
       } catch {}
       t.screencast.frame = undefined;
       t.screencast.refCount = 0;
+      t.screencast.active = false;
       try {
         await t.page.close();
       } catch {}
+      if (s.tabs.length === 0)
+        this.pushEvent?.({ event: "session.state", params: { sessionId, paused: s.paused, tabs: 0 } });
     } else if (op === "switch") {
       const t = this.tab(s, arg?.tab);
       s.activeTab = t;
@@ -6036,14 +6333,14 @@ function summarize(result) {
     bits.push(`steps=${result.steps.length}`);
   return bits.join(" ").slice(0, 300);
 }
-var VERSION = "0.2.0";
+var VERSION = "0.3.0";
 var clients = new Set;
 function log(...args) {
   process.stderr.write(`[daemon] ${args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}
 `);
 }
 function daemonFile() {
-  return join6(paths().data, "daemon.json");
+  return join7(paths().data, "daemon.json");
 }
 function readDaemonInfo() {
   try {
@@ -6086,7 +6383,7 @@ async function main() {
     kernel = new Kernel({ headless: process.env.AIB_HEADLESS !== "0" });
     await kernel.ensure();
   } catch (e) {
-    writeFileSync2(join6(p.data, "daemon.error.json"), JSON.stringify({ code: e?.code ?? "INTERNAL", message: String(e?.message ?? e) }, null, 2));
+    writeFileSync2(join7(p.data, "daemon.error.json"), JSON.stringify({ code: e?.code ?? "INTERNAL", message: String(e?.message ?? e) }, null, 2));
     log("failed to start kernel:", e?.message ?? e);
     process.exit(2);
   }
@@ -6372,6 +6669,12 @@ async function dispatch(msg, manager, kernel) {
     }
     case "session.consumeResumeNote": {
       return { note: manager.consumeResumeNote(p.sessionId) };
+    }
+    case "page.downloads": {
+      return manager.downloads(p.sessionId, Number(p.limit ?? 30));
+    }
+    case "sessions.list": {
+      return manager.sessionsList();
     }
     case "tabs.list":
       return manager.tabs(p.sessionId, "list");

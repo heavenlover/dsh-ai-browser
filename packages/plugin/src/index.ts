@@ -77,7 +77,7 @@ const tools = {
   },
   browser_act: {
     description:
-      '批量执行动作并返回每步结果、页面 diff 与新快照。steps 数组按序执行，首个失败即停。step 类型: click{ref} / fill{ref,text} / type{ref,text,submit?} / select{ref,value} / check{ref} / uncheck{ref} / hover{ref} / press{key,ref?} / scroll{ref?|dy} / upload{ref,paths} / back / forward / reload。',
+      '批量执行动作并返回每步结果、页面 diff 与新快照。steps 数组按序执行，首个失败即停。step 类型: click{ref,button?} / dblclick{ref} / rightClick{ref} / fill{ref,text}(清空后填) / type{ref,text,submit?} / select{ref,value} / check{ref} / uncheck{ref} / hover{ref} / press{key,ref?} / scroll{ref?|dy|dx} / scrollTo{ref?|y|text} / drag{from,to,steps?} / upload{ref,paths} / back / forward / reload。',
     parameters: {
       steps: { type: 'array', required: true, description: '动作步骤数组（对象）' },
       observe: { type: 'boolean', description: '是否在结果里带新快照，默认 true' },
@@ -93,22 +93,23 @@ const tools = {
     },
   },
   browser_read: {
-    description: '提取当前页面内容：mode=text(默认，正文文本) / links(全部链接) / articles(文章段落)。ref=@eN 只看该元素。',
+    description: '提取当前页面内容：mode=text(默认，正文文本) / links(全部链接) / articles(文章段落) / tables(页面表格→行文本) 。ref=@eN 只看该元素的文本。',
     parameters: {
-      mode: { type: 'string', enum: ['text', 'links', 'articles'], description: '提取模式' },
-      ref: { type: 'string', description: '@eN，只看该元素' },
+      mode: { type: 'string', enum: ['text', 'links', 'articles', 'tables'], description: '提取模式；tables=页面所有可见表格' },
+      ref: { type: 'string', description: '@eN，只看该元素（text 模式）' },
+      budget: { type: 'number', description: '字节预算，默认 8000' },
       tab: { type: 'string', description: '标签页 id' },
     },
     execute: async (args: any, exec: any) => {
       const c = await clientFor(exec)
-      const r = await c.call('page.read', { sessionId: sessionOf(exec), mode: args.mode, ref: args.ref, tab: args.tab }, { signal: exec?.signal })
+      const r = await c.call('page.read', { sessionId: sessionOf(exec), mode: args.mode, ref: args.ref, budget: args.budget, tab: args.tab }, { signal: exec?.signal })
       return fmtRead(r)
     },
   },
   browser_find: {
-    description: '在当前页面里按文本语义搜索元素，返回匹配的 @eN 引用与上下文行。',
+    description: '在当前页面里按文本语义搜索元素，返回匹配的 @eN 引用与上下文行。支持多关键词（空格分隔，全部命中）与 /正则/ 语法（如 /登?录|sign in/i）。',
     parameters: {
-      query: { type: 'string', required: true, description: '要搜索的文字' },
+      query: { type: 'string', required: true, description: '要搜索的文字；或 /正则/' },
       limit: { type: 'number', description: '最多返回条数，默认 10' },
       tab: { type: 'string', description: '标签页 id' },
     },
@@ -273,6 +274,19 @@ const tools = {
       const r = await c.call('policy.get', { sessionId: sid })
       const p = r.policy ?? {}
       return { kind: 'success', text: [`白名单: ${JSON.stringify(p.allowDomains ?? [])}`, `黑名单: ${JSON.stringify(p.denyDomains ?? [])}`, `确认闸门: ${p.confirmSensitive !== false}`, ...(r.pendingConfirms?.length ? [`待确认: ${r.pendingConfirms.length} 个`] : [])].join('\n') }
+    },
+  },
+  browser_downloads: {
+    description: '本会话的下载记录（最近在前）：文件名、状态(done/pending/failed)、本地保存路径、大小、来源 URL。下载文件保存在 <data>/downloads。',
+    parameters: {
+      limit: { type: 'number', description: '最多返回条数，默认 20' },
+    },
+    execute: async (args: any, exec: any) => {
+      const c = await clientFor(exec)
+      const r = await c.call('page.downloads', { sessionId: sessionOf(exec), limit: args.limit ?? 20 })
+      const items = r?.items ?? []
+      if (!items.length) return { kind: 'success', text: '（本会话还没有下载）' }
+      return { kind: 'success', text: items.map((d: any) => `- ${d.suggestedFilename} [${d.state}]${d.bytes ? ' ' + d.bytes + 'B' : ''}${d.path ? ' → ' + d.path : ''}${d.error ? ' (' + d.error + ')' : ''}  ${d.url || ''}`).join('\n') }
     },
   },
   browser_session: {
@@ -453,6 +467,13 @@ function registerPanelRoutes(ctx: any): void {
         try { st = await c.call('panel.state', { sessionId: sid }) } catch (e: any) { st = { exists: false, error: e?.message } }
         return json(200, st ?? { exists: false })
       }
+      if (method === 'GET' && path === '/sessions') {
+        try { return json(200, await c.call('sessions.list', {})) } catch (e: any) { return json(200, { sessions: [], error: String(e?.message ?? e) }) }
+      }
+      if (method === 'GET' && path === '/downloads') {
+        const limit = Number(url.searchParams.get('limit') ?? 30)
+        return json(200, await c.call('page.downloads', { sessionId: sid, limit }))
+      }
       if (method === 'GET' && path === '/timeline') {
         const since = Number(url.searchParams.get('since') ?? 0)
         const limit = Number(url.searchParams.get('limit') ?? 50)
@@ -504,6 +525,12 @@ function registerPanelRoutes(ctx: any): void {
               return json(200, { ok: true, ...(await c.call('session.resume', { sessionId: s, ...(note ? { note } : {}) })) })
             }
             case 'confirm': return json(200, await c.call('confirm.respond', { sessionId: s, requestId: body.requestId, approve: !!body.approve, ...(body.remember ? { remember: body.remember } : {}) }))
+            case 'forgetRule': {
+              const rule = String(body.rule ?? '')
+              if (!rule) return json(400, { ok: false, error: 'rule required' })
+              return json(200, { ok: true, ...(await c.call('policy.remember', { sessionId: s, rule, decision: null })) })
+            }
+            case 'closeSession': return json(200, { ok: true, ...(await c.call('session.close', { sessionId: s })) })
             case 'switchTab': return json(200, { ok: true, tabs: await c.call('tabs.switch', { sessionId: s, tab: body.tab }) })
             case 'closeTab': return json(200, { ok: true, tabs: await c.call('tabs.close', { sessionId: s, tab: body.tab }) })
             case 'newTab': {
