@@ -134,9 +134,28 @@ async function main() {
     console.log('6) 内核崩溃恢复')
     const before = await call('daemon.info')
     check('内核存活', before.kernelAlive === true, before)
-    try { execSync('taskkill /F /IM chrome.exe', { stdio: 'ignore' }) } catch { /* ignore */ }
-    await sleep(1800)
-    const mid = await call('daemon.info')
+    // 跨平台杀掉内核进程：Windows 上是 chrome.exe，Linux/macOS 上是 Playwright 的 headless-shell。
+    // 注意别用 taskkill（Linux 上没有这个命令，会被 catch 吞掉，导致根本没有杀掉浏览器）。
+    try {
+      const killCmd = process.platform === 'win32'
+        ? 'taskkill /F /IM chrome.exe'
+        : 'pkill -f "[c]hrome-headless-shell"'
+      execSync(killCmd, { stdio: 'ignore' })
+    } catch { /* 浏览器可能已经退出 */ }
+    // 断开事件是异步到达的：Linux CI 上 1.8s 的固定等待可能不够，轮询到最多 6s。
+    let mid: any
+    for (let i = 0; i < 60; i++) {
+      await sleep(100)
+      mid = await call('daemon.info')
+      if (mid.kernelAlive === false) break
+    }
+    if (mid.kernelAlive === false) {
+      // 给 SessionManager 处理 disconnected 回调留一点时间（清会话 + restarts++）
+      for (let i = 0; i < 30 && mid.kernelRestarts <= before.kernelRestarts; i++) {
+        await sleep(100)
+        mid = await call('daemon.info')
+      }
+    }
     check('杀掉 chrome 后 daemon 报告 kernelAlive=false', mid.kernelAlive === false, mid)
     check('kernelRestarts 增加', mid.kernelRestarts > before.kernelRestarts, { before: before.kernelRestarts, mid: mid.kernelRestarts })
     check('失效会话被清空', mid.sessions === 0, mid.sessions)
