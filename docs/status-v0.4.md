@@ -29,6 +29,9 @@
 2. **m1「下载确认」TIMEOUT**：v0.4 confirmHints 正则适配新注入签名后，下载链接被正确识别为 meta.download 并进入确认闸门；m1 没批准确认所以超时。修法：§9 改为用第二个 approver 查询 pendingConfirms → approve → 断言 diff.download 与 `page.downloads` 中文件 done 且落盘。
 3. **v03「timeline 有 download 事件」偶发 19/20**：修复后连续两次全量均 20/20，未复现（未改 v03 测试）。
 4. **类型修复顺带的行为修复**：`scrollTo` 的 `page.evaluate` 改单一对象参数（原先 y 参数丢失）；CLI `usage()` 末尾 `process.exit(2)`；client 的 `c.snapshot/c.act` 第三参 `{signal}` 现在真正转发给 `this.call`。
+5. **CI m4「内核崩溃恢复」三个检查失败（Linux）**：原测试无条件 `taskkill`；改用平台分支命令并轮询 `daemon.info` 等 `kernelAlive=false`（最多 6s），再等 `kernelRestarts` 增加 / SessionManager 清会话。`tests/m4.ts`（提交 661d51b）。
+6. **CI v04 U6「跨域 iframe 内点击回调生效」失败（Linux headless-shell）**：新版 Chromium/headless-shell 的 `Page.getFrameTree` 会直接列出 OOPIF，`treeKeys` 判定把它们当成主 CDP 已采的 frame；元素虽能由主进程 CDP 注入（快照里有），但 click 用的是 iframe 内局部坐标 + 主页面 `Input.dispatchMouseEvent` → 点偏。修法：`collectPageModel` 按 origin 识别跨域 frame，主 CDP 循环跳过、Playwright 循环强制走 `oopif.ts` 的 frame handle 路径。本机 `AIB_KERNEL_PREF=headless` 可复现，修后 v04 21/21。`packages/daemon/src/model/snapshot.ts`。
+7. **m4 在 Windows headless-shell 下不杀进程**：上一轮修跨平台时 win32 只 `taskkill ... chrome.exe`，而 headless-shell 进程名是 `chrome-headless-shell.exe`；改为两种都尝试，Linux 也同时尝试 `chrome-headless-shell` 与 `chrome`。
 
 ## 四、最终测试结果
 
@@ -49,6 +52,7 @@ dsh-e2e          31 passed, 0 failed   （打包产物 lib/index.js + ctx.inject
 ```
 
 - `bun run test` 已包含 v04（11 套 255 项）；`bun run test:e2e` 跑 dsh-e2e 31 项（需先 `bun run build:plugin`）；`bun run typecheck` 跑 `tsc --noEmit`。
+- 完整 Chromium 与 headless-shell（`AIB_KERNEL_PREF=headless`）两种内核下本地均跑出 11 套 255/255、typecheck 0 error。
 - CI（`.github/workflows/ci.yml`）：bun → install → typecheck → install chromium headless shell → build:plugin → test → test:e2e。
 
 ## 五、已知限制 / 未验证

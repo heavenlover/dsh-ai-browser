@@ -399,8 +399,16 @@ export async function collectPageModel(
   const elements: ModelElement[] = []
   const isolatedWorlds = new Map<string, number>()
   const main = frames.find((f) => f.depth === 0) ?? frames[0]
+  const mainOrigin = (() => { try { return new URL(main?.url || '').origin } catch { return '' } })()
+  // 新版 Chromium / headless-shell 的 Page.getFrameTree 会直接列出 OOPIF（跨进程 iframe）。
+  // 这类 frame 虽然能用主 CDP 的隔离世界采集，但 Input.dispatchMouseEvent 用的是主页面坐标系，
+  // 拿 frame 内坐标去点会点偏。所以跨域子 frame 统一交给 Playwright Frame 句柄路径（oopif.ts）。
+  const isCrossOriginFrame = (u: string): boolean => {
+    try { const o = new URL(u).origin; return !!mainOrigin && !!o && o !== mainOrigin } catch { return false }
+  }
   for (const f of frames.slice(0, opts.maxFrames ?? 20)) {
     if (f.url.startsWith('about:') && f.depth > 0) continue
+    if (f.depth > 0 && isCrossOriginFrame(f.url)) continue
     const res = await collectFrameElements(ctx.cdp, f.frameId, opts.gen ?? 0, opts.stamp !== false)
     if (!res) continue
     isolatedWorlds.set(f.frameId, res.worldId)
@@ -419,7 +427,7 @@ export async function collectPageModel(
       const url = String(f.url() || '')
       if (url.startsWith('about:blank')) continue
       const name = String(f.name() || '')
-      if (treeKeys.has(url + '|' + name + '|' + frameDepth(f))) continue // 已在主 CDP 采集（同进程 iframe）
+      if (!isCrossOriginFrame(url) && treeKeys.has(url + '|' + name + '|' + frameDepth(f))) continue // 已在主 CDP 采集（同进程 iframe）
       const key = frameKey(f)
       if (seen.has(key)) continue
       const els = await collectOopifElements(f, opts.gen ?? 0, opts.stamp !== false)

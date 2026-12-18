@@ -134,14 +134,15 @@ async function main() {
     console.log('6) 内核崩溃恢复')
     const before = await call('daemon.info')
     check('内核存活', before.kernelAlive === true, before)
-    // 跨平台杀掉内核进程：Windows 上是 chrome.exe，Linux/macOS 上是 Playwright 的 headless-shell。
-    // 注意别用 taskkill（Linux 上没有这个命令，会被 catch 吞掉，导致根本没有杀掉浏览器）。
-    try {
-      const killCmd = process.platform === 'win32'
-        ? 'taskkill /F /IM chrome.exe'
-        : 'pkill -f "[c]hrome-headless-shell"'
-      execSync(killCmd, { stdio: 'ignore' })
-    } catch { /* 浏览器可能已经退出 */ }
+    // 跨平台杀掉内核进程：Windows 上可能是 chrome.exe 或 chrome-headless-shell.exe（AIB_KERNEL_PREF=headless），
+    // Linux/macOS 上可能是 chrome-headless-shell 或 chrome。逐个尝试，没装的进程名失败就跳过。
+    // 注意别指望在 Linux 上用 taskkill（没有这个命令，会被 catch 吞掉，导致根本没有杀掉浏览器）。
+    const killCmds = process.platform === 'win32'
+      ? ['taskkill /F /IM chrome.exe', 'taskkill /F /IM chrome-headless-shell.exe']
+      : ['pkill -f "[c]hrome-headless-shell"', 'pkill -f "[c]hrome"']
+    for (const killCmd of killCmds) {
+      try { execSync(killCmd, { stdio: 'ignore' }) } catch { /* 该进程名可能不存在，或浏览器已经退出 */ }
+    }
     // 断开事件是异步到达的：Linux CI 上 1.8s 的固定等待可能不够，轮询到最多 6s。
     let mid: any
     for (let i = 0; i < 60; i++) {

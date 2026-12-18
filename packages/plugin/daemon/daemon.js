@@ -3798,8 +3798,25 @@ async function collectPageModel(ctx, opts2 = {}) {
   const elements = [];
   const isolatedWorlds = new Map;
   const main = frames.find((f) => f.depth === 0) ?? frames[0];
+  const mainOrigin = (() => {
+    try {
+      return new URL(main?.url || "").origin;
+    } catch {
+      return "";
+    }
+  })();
+  const isCrossOriginFrame = (u) => {
+    try {
+      const o = new URL(u).origin;
+      return !!mainOrigin && !!o && o !== mainOrigin;
+    } catch {
+      return false;
+    }
+  };
   for (const f of frames.slice(0, opts2.maxFrames ?? 20)) {
     if (f.url.startsWith("about:") && f.depth > 0)
+      continue;
+    if (f.depth > 0 && isCrossOriginFrame(f.url))
       continue;
     const res = await collectFrameElements(ctx.cdp, f.frameId, opts2.gen ?? 0, opts2.stamp !== false);
     if (!res)
@@ -3820,7 +3837,7 @@ async function collectPageModel(ctx, opts2 = {}) {
       if (url.startsWith("about:blank"))
         continue;
       const name = String(f.name() || "");
-      if (treeKeys.has(url + "|" + name + "|" + frameDepth(f)))
+      if (!isCrossOriginFrame(url) && treeKeys.has(url + "|" + name + "|" + frameDepth(f)))
         continue;
       const key = frameKey(f);
       if (seen.has(key))
