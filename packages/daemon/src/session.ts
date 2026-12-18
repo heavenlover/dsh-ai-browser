@@ -431,8 +431,6 @@ export class SessionManager {
           while (performance.now() - last < quiet && performance.now() - t0 < max) { await new Promise(r => setTimeout(r, 50)); }
           obs.disconnect();
         })(${quietMs}, ${timeoutMs})`,
-        quietMs,
-        timeoutMs,
       )
     } catch {
       /* 页面可能正在导航，忽略 */
@@ -635,7 +633,8 @@ export class SessionManager {
       url = tab.page.url()
       title = tab.lastTitle ?? (await tab.page.title())
     } catch { /* ignore */ }
-    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: '', detail: 'full' })
+    // diff 只读采集：不能把当前 DOM 重新盖上快照 gen（否则重渲染后的新节点会被误判为旧 ref 仍有效）
+    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: '', detail: 'full' }, { stamp: false })
     const textKeys = new Set<string>()
     for (const e of elements) if (e.isText && e.text) { const k = normSpace(e.text); if (k) textKeys.add(k) }
     let bodyText = ''
@@ -654,7 +653,7 @@ export class SessionManager {
     } catch { /* ignore */ }
     if (url && url !== base.url) diff.url = url
     if (title && title !== base.title) diff.title = title
-    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: '', detail: 'full' })
+    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: '', detail: 'full' }, { stamp: false })
     const baseKeys = new Set(base.elements.map((e) => `${e.role}|${e.name}`))
     const nowKeys = new Set(elements.map((e) => `${e.role}|${e.name}`))
     const isInteractiveKey = (k: string) => !['paragraph', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6', 'listitem', 'generic'].includes(k.split('|')[0])

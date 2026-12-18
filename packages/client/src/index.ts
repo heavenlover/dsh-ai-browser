@@ -221,7 +221,7 @@ export class RpcClient {
   async connect(): Promise<void> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return
     if (this.connecting) return this.connecting
-    this.connecting = new Promise((resolve, reject) => {
+    this.connecting = new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${this.info.port}/ws`, { headers: { authorization: `Bearer ${this.info.token}` } } as any)
       ws.addEventListener('open', () => {
         this.ws = ws
@@ -312,11 +312,11 @@ export class RpcClient {
   open(sessionId: string, url: string, extra: Record<string, any> = {}) {
     return this.call<OpenResult>('page.open', { sessionId, url, ...extra }, { timeoutMs: (extra.timeoutMs ?? 45000) + 5000 })
   }
-  snapshot(sessionId: string, extra: Record<string, any> = {}) {
-    return this.call<any>('session.snapshot', { sessionId, ...extra })
+  snapshot(sessionId: string, extra: Record<string, any> = {}, opts: { timeoutMs?: number; signal?: AbortSignal } = {}) {
+    return this.call<any>('session.snapshot', { sessionId, ...extra }, opts)
   }
-  act(sessionId: string, extra: Record<string, any> = {}) {
-    return this.call<any>('page.act', { sessionId, ...extra }, { timeoutMs: (extra.timeoutMs ?? 15000) * Math.max(1, (extra.steps?.length ?? 1)) + 5000 })
+  act(sessionId: string, extra: Record<string, any> = {}, opts: { timeoutMs?: number; signal?: AbortSignal } = {}) {
+    return this.call<any>('page.act', { sessionId, ...extra }, { timeoutMs: (extra.timeoutMs ?? 15000) * Math.max(1, (extra.steps?.length ?? 1)) + 5000, signal: opts.signal })
   }
   tabs(sessionId: string, op: 'list' | 'new' | 'close' | 'switch', extra: Record<string, any> = {}) {
     return this.call<TabInfo[]>(`tabs.${op}`, { sessionId, ...extra })

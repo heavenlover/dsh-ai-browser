@@ -1,6 +1,6 @@
 # dsh-ai-browser · 给 DeepSeek Harness 的 AI 专用浏览器
 
-> **状态**：v0.3，M0–M4 已实现 + 面板重做/人类接管/handoff + 表格/下载/弹窗/新动作/多会话，测试 229 项全绿。
+> **状态**：v0.4，M0–M4+ 已实现 + 面板重做/人类接管/handoff + 表格/下载/弹窗/新动作/多会话 + OOPIF/会话持久化/等待与诊断/截图增强/全链路 trace，19 个工具，测试 286 项全绿（11 套 255 项 + dsh-e2e 31 项）。
 > 一个 **为 AI 而不是为人**设计界面的浏览器：内核用开源 Chromium（**不用 Edge，也不依赖系统 Chrome**），上层自研「页面理解层 + 动作层 + 协议层」，以 **DeepSeek Harness（DSH）插件 + 独立守护进程**的形式交付，让 Agent 用最少的 token、可验证、可审计地完成网页任务。
 >
 > **本文件结构**：第 0–8 节是「开发者上手」（怎么跑、怎么改、怎么测、怎么装、常见坑、环境变量）；第 9 节是设计文档索引；第 10–25 节是原始设计稿（总纲，接口细节可调，但「设计原则」和「安全模型」两条红线不要动），第 25 节是当前实现细节与测试矩阵。
@@ -24,7 +24,7 @@ Agent 读快照，再调 browser_act([{type:"fill",ref:"@e3",text:"…"}])
 ```
 
 - **daemon 是唯一碰浏览器的东西**（`packages/daemon`），对外只开 `node:http + ws` 的 JSON-RPC。
-- **插件是薄壳**（`packages/plugin`）：注册 17 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
+- **插件是薄壳**（`packages/plugin`）：注册 19 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
 - **client**（`packages/client`）是共用连接层：`ensureDaemon()`（不在线就自动拉起）+ `RpcClient`。
 - **protocol**（`packages/protocol`）：共享类型/错误码。
 - **cli**（`packages/cli`）：`aib` 独立调试命令，脱离 DSH 也能驱动浏览器。
@@ -63,8 +63,13 @@ bun run packages/cli/src/main.ts snap
 bun run packages/cli/src/main.ts act '[{"type":"click","ref":"@e1"}]'
 bun run packages/cli/src/main.ts daemon stop
 
-# 跑全部 10 套测试（229 项）；daemon 没起的话会自己起
+# 跑全部 11 套测试（255 项）；daemon 没起的话会自己起
 bun run test
+
+# 类型检查；打包插件并跑 DSH 形态 e2e（31 项）
+bun run typecheck
+bun run build:plugin
+bun run test:e2e
 ```
 
 > 开发期 daemon 默认**无头**；想看到 Chromium 窗口：`AIB_HEADLESS=0 bun run packages/cli/src/main.ts open https://example.com`。
@@ -94,7 +99,7 @@ ai-browser/
 │  ├─ kernel/kernel.ts launchServer/connect、项目内 TMP、browser.on('disconnected') 崩溃回调
 │  └─ util/paths.ts    PROJECT_ROOT 定位 + data/browsers 候选
 ├─ packages/plugin/
-│  ├─ src/index.ts     host 插件：17 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
+│  ├─ src/index.ts     host 插件：19 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
 │  ├─ client/client.js 客户端插件（__ModuleLoader__）：右侧栏原生标签「AI 浏览器」+ guide 卡片
 │  ├─ skills/ai-browser/SKILL.md  内嵌技能（模型可见的使用手册）
 │  ├─ cordis.patch.yml   DSH bundle patch（insert: id=ai-browser, name=dsh-ai-browser）
@@ -481,7 +486,7 @@ daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} 
 
 ## 25. 开发说明（实现细节与历史）
 
-> 2026-12-18 更新。M0–M4+ 已实现；测试共 229 项全绿：`smoke` 15、`plugin-smoke` 20、`m1` 33、`m2` 29、`panel-smoke` 43、`m4` 28、`m5` 19、`client-smoke` 14、`lib-smoke` 8、`v03` 20。
+> 2026-12-18 更新。M0–M4+ 已实现；测试共 286 项全绿：`smoke` 15、`plugin-smoke` 20、`m1` 38、`m2` 29、`panel-smoke` 43、`m4` 28、`m5` 19、`client-smoke` 14、`lib-smoke` 8、`v03` 20、`v04` 21（11 套 255 项）+ `dsh-e2e` 31（打包产物 + `/ai-browser` 路由）；`tsc --noEmit` 0 error。
 
 ### 25.5 v0.2 变更（面板重做 + 人类接管 + handoff）
 
@@ -514,21 +519,24 @@ daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} 
 | 测试 | 项 | 覆盖 |
 | --- | --- | --- |
 | `smoke.ts` | 15 | 基础：open/snapshot/act/diff/stale/full/form/shadow/iframe/预算（折叠 + longtext）/多标签 |
-| `plugin-smoke.ts` | 20 | 模拟 DSH ctx：15 工具、命令、提示段、技能、webServer 未注入/晚就绪、工具真经 daemon |
-| `m1.ts` | 33 | cursor 续读、within、事件日志、网络拦截、trace、表单全流程（确认闸门）、SPA 重绑、弹窗、下载、越权、暂停/恢复、wait |
+| `plugin-smoke.ts` | 20 | 模拟 DSH ctx：19 工具、命令、提示段、技能、webServer 未注入/晚就绪、工具真经 daemon |
+| `m1.ts` | 38 | cursor 续读、within、事件日志、网络拦截、trace、表单全流程（确认闸门）、SPA 重绑（只读 diff）、弹窗、下载（确认闸门 + approve）、越权、暂停/恢复、wait |
 | `m2.ts` | 29 | 域名白/黑名单、敏感点击挂起/拒绝/批准、密码表单、upload、confirmSensitive:false、annotate、settle:network、wait network、eval 挂起→批准 |
-| `panel-smoke.ts` | 17 | `/ai-browser/panel`、`/frame`（204→JPEG→同 seq 204）、`/timeline`、`cmd pause/resume/confirm/switchTab`、未知 action 400 |
+| `panel-smoke.ts` | 43 | 真实 Node http：`/ai-browser/panel`、`/frame`（204→JPEG→同 seq 204）、`/timeline`、`/downloads`、`/sessions`、`/input`（人类点击/输入/滚轮）、`/nav`、`cmd pause/resume+note/confirm/switchTab/closeTab/newTab/goto`、handoff 全流程、未知 action 400 |
 | `m4.ts` | 28 | remember allow/deny、extra_sensitive_text、confirmTimeoutMs、折叠、被折叠 ref 可点、waitUntil network、崩溃恢复 |
 | `m5.ts` | 19 | eval 闸门（挂起/拒绝/放行/remember）、within 精确子树、contenteditable fill、状态头焦点 |
 | `client-smoke.ts` | 14 | 假 `__ModuleLoader__`：tab 类型/guide/两个 slot/key/openSidebarTab/组件 render |
 | `lib-smoke.ts` | 8 | 打包产物 lib：resolveDaemonEntry 定义在 lib、bun 与 DSH node 24 两宿主 browser_open |
+| `v03.ts` | 20 | 下载管理（saveAs）、新动作 dblclick/rightClick/scrollTo/drag、表格读取（tables）、find 多关键词/正则、window.open 收养 |
+| `v04.ts` | 21 | OOPIF（跨域 iframe snapshot/click/fill）、session save/restore/forget、wait selector/url/response/js、inspect、clickAt/moveTo、shot clip/grid/zoom/quality、annotate OOPIF、trace 扩展 |
+| `dsh-e2e.ts` | 31 | **打包产物** `lib/index.js` + `ctx.inject(['webServer'])` + 真实 Node http server 按 `/ai-browser` prefix 分发：19 工具、open/snapshot/act、panel/timeline/sessions/downloads/frame、`/nav`、`/input`、`/cmd pause/resume/closeTab/closeSession`、handoff、404/400 |
 
 ### 25.3 已知限制
 
 - 真实 DSH 桌面端重启后的 UI 面板渲染未自动化实测（需重启/刷新加载客户端）。
-- 截图不回传图片块（只落盘路径）；annotate 只标主 frame。
-- OOPIF / 跨域 iframe 未处理（只 same-origin）。
-- trace 只记写操作与 snapshot。
+- 截图默认只落盘路径；`AIB_INLINE_IMAGES=1` 可选 image 块（DSH 新版），但未在真实宿主验证；annotate 已覆盖 OOPIF。
+- OOPIF（跨域 iframe）已支持 snapshot/click/fill；`drag` 目前只在单个 frame 内，不能跨 frame。
+- trace 记写操作与 snapshot（v0.4 新动作也算）；只读工具不记；`browser_wait` 的 response 条件、hitTest 遮挡诊断只做了冒烟级验证。
 - Windows 上 Chromium 锁文件的 ACL 问题（见坑 5）。
 - 内核默认完整 Chromium（~680MB）；headless shell 需 `AIB_KERNEL_PREF=headless` 或只装 shell。
 
@@ -550,3 +558,11 @@ c135fd2 fix(client): 移除右下角浮层（遮挡输入框），只保留右�
 3. **动作增强**：`dblclick` / `rightClick` / `scrollTo{ref|y|text}` / `drag{from,to,steps?}`（鼠标按下+多次 move+松开，可拖滑块）。
 4. **页面模型与提取**：`browser_read({mode:"tables"})` 提取页面表格为行文本；`read({ref})` 只看某元素文本；`browser_find` 支持多关键词（空格，全命中）与 `/正则/` 语法。
 5. **面板体验**：底部抽屉 `时间线 / 下载` 切换；确认卡片可勾选「记住（规则）」；多会话切换下拉（`/ai-browser/sessions`）；复制当前 URL；快捷键 `Alt+←/→` 后退/前进、`Ctrl+R` 刷新、`Ctrl+Enter` 接管时继续；handoff 实时倒计时。
+
+### 25.7 v0.4 变更（5 个大更新）
+
+1. **OOPIF / 跨域 iframe**：新增 `model/oopif.ts`，用 Playwright `page.frames()` 采集与操作跨域子 frame（快照标 `[iframe …]`，ref 带 `frameKey`）；click/dblclick/rightClick/hover/press/check/uncheck/select/fill/type/upload/scroll/scrollTo/drag 支持 OOPIF；annotate 在各 frame 内画；find/inspect 同步支持。`drag` 仅限同一 OOPIF 内。
+2. **会话持久化**：`browser_session` 的 `op` 扩展到 `save|restore|forget`（对应 `session.save/restore/forget` RPC 与 `/cmd saveSession|restoreSession|forgetSession`）；存档写 `<data>/sessions/<id>.json`（cookies、origins、tabs、activeTab、paused、policy）；面板空态显示「恢复会话」；`session.reset/close` 前自动存档。
+3. **等待 / 诊断 / 新动作**：`browser_wait` 新增 `for: selector|url|response|js`（url 支持子串 / `*` 通配 / `/正则/`）；点击前 `hitTest` 检查遮挡，被盖先滚动重试一次，仍失败 `BLOCKED_BY_POLICY` 且 `data.obscured`；`browser_act` 新增 `clickAt{x,y,button?}` / `moveTo{x,y}`；新工具 `browser_inspect({ref|selector})` 返回 role/name/rect/visible/disabled/selector/context 等。
+4. **截图增强**：`browser_shot` 新增 `clip{x,y,w,h}` / `grid`（10% 网格 + 刻度）/ `zoom{x,y,w,h,scale 1–4}` / `quality`（JPEG）；`AIB_INLINE_IMAGES=1` 时 `output.render` 附 image 块（默认不内联，未在真实宿主验证）。
+5. **trace / 工程化**：trace 覆盖 `page.input/nav/handoff/downloads/inspect` 与 session save/restore/forget，diff 摘要带 url/title/appeared；新工具 `browser_trace({tail})`；CLI 补 `resume/handoff/wait/find/downloads/sessions/session/input/nav/inspect/trace` 以及 shot/read 新参数；补齐 `tests/dsh-e2e.ts`（打包产物 + 真实 Node http prefix 路由 + `ctx.inject(['webServer'])`，31 项）、`tsc --noEmit` 类型检查、GitHub Actions CI。测试：11 套 255 项 + dsh-e2e 31 项 = **286 项**。

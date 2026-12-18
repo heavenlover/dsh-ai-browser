@@ -7,7 +7,7 @@
  *  - 关闭 ShadowDOM 边界：shadow root 里的元素同样有描述符，靠 deep 遍历找回。
  *  - 不直接跨 iframe：iframe 由调用方对每个 frame 分别 evaluate 后按 frameId 归并。
  */
-export const INJECT_FN = String.raw`(gen) => {
+export const INJECT_FN = String.raw`(gen, stamp) => {
   const MAX = 4000;
   const INTERACTIVE_ROLES = new Set(['button','link','textbox','searchbox','combobox','listbox','option','checkbox','radio','switch','slider','spinbutton','menuitem','menuitemcheckbox','menuitemradio','tab','treeitem','gridcell']);
   const INTERACTIVE_TAGS = new Set(['A','BUTTON','INPUT','SELECT','TEXTAREA','SUMMARY','OPTION']);
@@ -178,8 +178,8 @@ export const INJECT_FN = String.raw`(gen) => {
           if (tag === 'IMG') d.text = extra.alt || '';
           if (tag === 'DIALOG' || role === 'dialog') d.open = el.hasAttribute('open');
           out.push(d);
-          el.__aib = idx;
-          el.__aibg = gen;
+          // stamp=false：只读采集（diff / find），不能覆盖快照写入的代际号。
+          if (stamp !== false) { el.__aib = idx; el.__aibg = gen; }
           myOwner = idx;
         }
       }
@@ -237,6 +237,8 @@ export interface RefEntry {
   name: string
   frameId: string
   framePath: string
+  /** 跨域 iframe（OOPIF）的本地 frame key（ooN）；同进程 iframe 为 undefined。 */
+  frameKey?: string
   /** 用于“唯一重绑”的稳定键。 */
   key: string
   /** 快照时的视口坐标（用于标注截图/高亮）；iframe 内元素是 frame 内坐标。 */

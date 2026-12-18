@@ -65,6 +65,8 @@ export interface Snapshot {
   /** 本次快照元素数（截断前）。 */
   elementCount: number
   bytes: number
+  /** 本次渲染被折叠掉的条目数（大列表）。 */
+  folded?: number
   untrusted: true
 }
 
@@ -96,6 +98,8 @@ export interface OpenResult {
   truncated: boolean
   bytes: number
   elementCount: number
+  /** 本次渲染被折叠掉的条目数（大列表）。 */
+  folded?: number
 }
 
 /** `browser_act` 的步骤类型。 */
@@ -112,6 +116,8 @@ export type ActStep =
   | { type: 'scroll'; ref?: string; dy?: number; dx?: number }
   | { type: 'scrollTo'; ref?: string; y?: number; x?: number; text?: string }
   | { type: 'drag'; from: string; to: string; steps?: number }
+  | { type: 'clickAt'; x: number; y: number; button?: 'left' | 'right' | 'middle' }
+  | { type: 'moveTo'; x: number; y: number }
   | { type: 'upload'; ref: string; paths: string[] }
   | { type: 'back' | 'forward' | 'reload' }
 
@@ -133,6 +139,8 @@ export interface StepResult {
   code?: ErrorCode
   message?: string
   rebound?: boolean
+  /** 点击被瞬时遮挡时自动重试了一次。 */
+  retried?: boolean
   durationMs: number
 }
 
@@ -162,7 +170,8 @@ export interface ActResult {
   confirm?: ConfirmRequest
   diff?: ActDiff
   sid?: string
-  status?: string
+  /** 动作后快照的页面状态头（与上面的 status 区分）。 */
+  pageStatus?: string
   text?: string
   truncated?: boolean
   cursor?: string

@@ -287,9 +287,9 @@ var require_permessage_deflate = __commonJS(function(exports, module) {
       }
     }
     acceptAsServer(offers) {
-      const opts = this._options;
+      const opts2 = this._options;
       const accepted = offers.find((params) => {
-        if (opts.serverNoContextTakeover === false && params.server_no_context_takeover || params.server_max_window_bits && (opts.serverMaxWindowBits === false || typeof opts.serverMaxWindowBits === "number" && opts.serverMaxWindowBits > params.server_max_window_bits) || typeof opts.clientMaxWindowBits === "number" && (typeof params.client_max_window_bits === "number" ? opts.clientMaxWindowBits > params.client_max_window_bits : !params.client_max_window_bits)) {
+        if (opts2.serverNoContextTakeover === false && params.server_no_context_takeover || params.server_max_window_bits && (opts2.serverMaxWindowBits === false || typeof opts2.serverMaxWindowBits === "number" && opts2.serverMaxWindowBits > params.server_max_window_bits) || typeof opts2.clientMaxWindowBits === "number" && (typeof params.client_max_window_bits === "number" ? opts2.clientMaxWindowBits > params.client_max_window_bits : !params.client_max_window_bits)) {
           return false;
         }
         return true;
@@ -297,18 +297,18 @@ var require_permessage_deflate = __commonJS(function(exports, module) {
       if (!accepted) {
         throw new Error("None of the extension offers can be accepted");
       }
-      if (opts.serverNoContextTakeover) {
+      if (opts2.serverNoContextTakeover) {
         accepted.server_no_context_takeover = true;
       }
-      if (opts.clientNoContextTakeover) {
+      if (opts2.clientNoContextTakeover) {
         accepted.client_no_context_takeover = true;
       }
-      if (typeof opts.serverMaxWindowBits === "number") {
-        accepted.server_max_window_bits = opts.serverMaxWindowBits;
+      if (typeof opts2.serverMaxWindowBits === "number") {
+        accepted.server_max_window_bits = opts2.serverMaxWindowBits;
       }
-      if (typeof opts.clientMaxWindowBits === "number") {
-        accepted.client_max_window_bits = opts.clientMaxWindowBits;
-      } else if (accepted.client_max_window_bits === true || opts.clientMaxWindowBits === false) {
+      if (typeof opts2.clientMaxWindowBits === "number") {
+        accepted.client_max_window_bits = opts2.clientMaxWindowBits;
+      } else if (accepted.client_max_window_bits === true || opts2.clientMaxWindowBits === false) {
         delete accepted.client_max_window_bits;
       }
       return accepted;
@@ -627,8 +627,8 @@ var require_validation = __commonJS(function(exports, module) {
     1,
     0
   ];
-  function isValidStatusCode(code) {
-    return code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006 || code >= 3000 && code <= 4999;
+  function isValidStatusCode(code2) {
+    return code2 >= 1000 && code2 <= 1014 && code2 !== 1004 && code2 !== 1005 && code2 !== 1006 || code2 >= 3000 && code2 <= 4999;
   }
   function _isValidUTF8(buf) {
     const len = buf.length;
@@ -1056,9 +1056,9 @@ var require_receiver = __commonJS(function(exports, module) {
           this.emit("conclude", 1005, EMPTY_BUFFER);
           this.end();
         } else {
-          const code = data.readUInt16BE(0);
-          if (!isValidStatusCode(code)) {
-            const error = this.createError(RangeError, `invalid status code ${code}`, true, 1002, "WS_ERR_INVALID_CLOSE_CODE");
+          const code2 = data.readUInt16BE(0);
+          if (!isValidStatusCode(code2)) {
+            const error = this.createError(RangeError, `invalid status code ${code2}`, true, 1002, "WS_ERR_INVALID_CLOSE_CODE");
             cb(error);
             return;
           }
@@ -1069,7 +1069,7 @@ var require_receiver = __commonJS(function(exports, module) {
             return;
           }
           this._loop = false;
-          this.emit("conclude", code, buf);
+          this.emit("conclude", code2, buf);
           this.end();
         }
         this._state = GET_INFO;
@@ -1211,22 +1211,22 @@ var require_sender = __commonJS(function(exports, module) {
       applyMask(data, mask, data, 0, dataLength);
       return [target, data];
     }
-    close(code, data, mask, cb) {
+    close(code2, data, mask, cb) {
       let buf;
-      if (code === undefined) {
+      if (code2 === undefined) {
         buf = EMPTY_BUFFER;
-      } else if (typeof code !== "number" || !isValidStatusCode(code)) {
+      } else if (typeof code2 !== "number" || !isValidStatusCode(code2)) {
         throw new TypeError("First argument must be a valid error code number");
       } else if (data === undefined || !data.length) {
         buf = Buffer.allocUnsafe(2);
-        buf.writeUInt16BE(code, 0);
+        buf.writeUInt16BE(code2, 0);
       } else {
         const length = Buffer.byteLength(data);
         if (length > 123) {
           throw new RangeError("The message must not be greater than 123 bytes");
         }
         buf = Buffer.allocUnsafe(2 + length);
-        buf.writeUInt16BE(code, 0);
+        buf.writeUInt16BE(code2, 0);
         if (typeof data === "string") {
           buf.write(data, 2);
         } else if (isUint8Array(data)) {
@@ -1358,7 +1358,7 @@ var require_sender = __commonJS(function(exports, module) {
       }
       if (options.fin)
         this._firstFragment = true;
-      const opts = {
+      const opts2 = {
         [kByteLength]: byteLength,
         fin: options.fin,
         generateMask: this._generateMask,
@@ -1370,14 +1370,14 @@ var require_sender = __commonJS(function(exports, module) {
       };
       if (isBlob(data)) {
         if (this._state !== DEFAULT) {
-          this.enqueue([this.getBlobData, data, this._compress, opts, cb]);
+          this.enqueue([this.getBlobData, data, this._compress, opts2, cb]);
         } else {
-          this.getBlobData(data, this._compress, opts, cb);
+          this.getBlobData(data, this._compress, opts2, cb);
         }
       } else if (this._state !== DEFAULT) {
-        this.enqueue([this.dispatch, data, this._compress, opts, cb]);
+        this.enqueue([this.dispatch, data, this._compress, opts2, cb]);
       } else {
-        this.dispatch(data, this._compress, opts, cb);
+        this.dispatch(data, this._compress, opts2, cb);
       }
     }
     getBlobData(blob, compress, options, cb) {
@@ -1553,9 +1553,9 @@ var require_event_target = __commonJS(function(exports, module) {
           callListener(handler, this, event);
         };
       } else if (type === "close") {
-        wrapper = function onClose(code, message) {
+        wrapper = function onClose(code2, message) {
           const event = new CloseEvent("close", {
-            code,
+            code: code2,
             reason: message.toString(),
             wasClean: this._closeFrameReceived && this._closeFrameSent
           });
@@ -1631,26 +1631,26 @@ var require_extension = __commonJS(function(exports, module) {
     let extensionName;
     let paramName;
     let start = -1;
-    let code = -1;
+    let code2 = -1;
     let end = -1;
     let i = 0;
     for (;i < header.length; i++) {
-      code = header.charCodeAt(i);
+      code2 = header.charCodeAt(i);
       if (extensionName === undefined) {
-        if (end === -1 && tokenChars[code] === 1) {
+        if (end === -1 && tokenChars[code2] === 1) {
           if (start === -1)
             start = i;
-        } else if (i !== 0 && (code === 32 || code === 9)) {
+        } else if (i !== 0 && (code2 === 32 || code2 === 9)) {
           if (end === -1 && start !== -1)
             end = i;
-        } else if (code === 59 || code === 44) {
+        } else if (code2 === 59 || code2 === 44) {
           if (start === -1) {
             throw new SyntaxError(`Unexpected character at index ${i}`);
           }
           if (end === -1)
             end = i;
           const name = header.slice(start, end);
-          if (code === 44) {
+          if (code2 === 44) {
             push(offers, name, params);
             params = Object.create(null);
           } else {
@@ -1661,26 +1661,26 @@ var require_extension = __commonJS(function(exports, module) {
           throw new SyntaxError(`Unexpected character at index ${i}`);
         }
       } else if (paramName === undefined) {
-        if (end === -1 && tokenChars[code] === 1) {
+        if (end === -1 && tokenChars[code2] === 1) {
           if (start === -1)
             start = i;
-        } else if (code === 32 || code === 9) {
+        } else if (code2 === 32 || code2 === 9) {
           if (end === -1 && start !== -1)
             end = i;
-        } else if (code === 59 || code === 44) {
+        } else if (code2 === 59 || code2 === 44) {
           if (start === -1) {
             throw new SyntaxError(`Unexpected character at index ${i}`);
           }
           if (end === -1)
             end = i;
           push(params, header.slice(start, end), true);
-          if (code === 44) {
+          if (code2 === 44) {
             push(offers, extensionName, params);
             params = Object.create(null);
             extensionName = undefined;
           }
           start = end = -1;
-        } else if (code === 61 && start !== -1 && end === -1) {
+        } else if (code2 === 61 && start !== -1 && end === -1) {
           paramName = header.slice(start, i);
           start = end = -1;
         } else {
@@ -1688,7 +1688,7 @@ var require_extension = __commonJS(function(exports, module) {
         }
       } else {
         if (isEscaping) {
-          if (tokenChars[code] !== 1) {
+          if (tokenChars[code2] !== 1) {
             throw new SyntaxError(`Unexpected character at index ${i}`);
           }
           if (start === -1)
@@ -1697,26 +1697,26 @@ var require_extension = __commonJS(function(exports, module) {
             mustUnescape = true;
           isEscaping = false;
         } else if (inQuotes) {
-          if (tokenChars[code] === 1) {
+          if (tokenChars[code2] === 1) {
             if (start === -1)
               start = i;
-          } else if (code === 34 && start !== -1) {
+          } else if (code2 === 34 && start !== -1) {
             inQuotes = false;
             end = i;
-          } else if (code === 92) {
+          } else if (code2 === 92) {
             isEscaping = true;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i}`);
           }
-        } else if (code === 34 && header.charCodeAt(i - 1) === 61) {
+        } else if (code2 === 34 && header.charCodeAt(i - 1) === 61) {
           inQuotes = true;
-        } else if (end === -1 && tokenChars[code] === 1) {
+        } else if (end === -1 && tokenChars[code2] === 1) {
           if (start === -1)
             start = i;
-        } else if (start !== -1 && (code === 32 || code === 9)) {
+        } else if (start !== -1 && (code2 === 32 || code2 === 9)) {
           if (end === -1)
             end = i;
-        } else if (code === 59 || code === 44) {
+        } else if (code2 === 59 || code2 === 44) {
           if (start === -1) {
             throw new SyntaxError(`Unexpected character at index ${i}`);
           }
@@ -1728,7 +1728,7 @@ var require_extension = __commonJS(function(exports, module) {
             mustUnescape = false;
           }
           push(params, paramName, value);
-          if (code === 44) {
+          if (code2 === 44) {
             push(offers, extensionName, params);
             params = Object.create(null);
             extensionName = undefined;
@@ -1740,7 +1740,7 @@ var require_extension = __commonJS(function(exports, module) {
         }
       }
     }
-    if (start === -1 || inQuotes || code === 32 || code === 9) {
+    if (start === -1 || inQuotes || code2 === 32 || code2 === 9) {
       throw new SyntaxError("Unexpected end of input");
     }
     if (end === -1)
@@ -1962,7 +1962,7 @@ var require_websocket = __commonJS(function(exports, module) {
       this._readyState = WebSocket.CLOSED;
       this.emit("close", this._closeCode, this._closeMessage);
     }
-    close(code, data) {
+    close(code2, data) {
       if (this.readyState === WebSocket.CLOSED)
         return;
       if (this.readyState === WebSocket.CONNECTING) {
@@ -1976,7 +1976,7 @@ var require_websocket = __commonJS(function(exports, module) {
         }
         return;
       }
-      this._sender.close(code, data, !this._isServer, (err) => {
+      this._sender.close(code2, data, !this._isServer, (err) => {
         if (err)
           return;
         this._closeFrameSent = true;
@@ -2058,7 +2058,7 @@ var require_websocket = __commonJS(function(exports, module) {
         sendAfterClose(this, data, cb);
         return;
       }
-      const opts = {
+      const opts2 = {
         binary: typeof data !== "string",
         mask: !this._isServer,
         compress: true,
@@ -2066,9 +2066,9 @@ var require_websocket = __commonJS(function(exports, module) {
         ...options
       };
       if (!this._extensions[PerMessageDeflate.extensionName]) {
-        opts.compress = false;
+        opts2.compress = false;
       }
-      this._sender.send(data || EMPTY_BUFFER, opts, cb);
+      this._sender.send(data || EMPTY_BUFFER, opts2, cb);
     }
     terminate() {
       if (this.readyState === WebSocket.CLOSED)
@@ -2156,7 +2156,7 @@ var require_websocket = __commonJS(function(exports, module) {
   WebSocket.prototype.removeEventListener = removeEventListener;
   module.exports = WebSocket;
   function initAsClient(websocket, address, protocols, options) {
-    const opts = {
+    const opts2 = {
       allowSynchronousEvents: true,
       autoPong: true,
       closeTimeout: CLOSE_TIMEOUT,
@@ -2180,8 +2180,8 @@ var require_websocket = __commonJS(function(exports, module) {
       path: undefined,
       port: undefined
     };
-    if (!protocolVersions.includes(opts.protocolVersion)) {
-      throw new RangeError(`Unsupported protocol version: ${opts.protocolVersion} ` + `(supported versions: ${protocolVersions.join(", ")})`);
+    if (!protocolVersions.includes(opts2.protocolVersion)) {
+      throw new RangeError(`Unsupported protocol version: ${opts2.protocolVersion} ` + `(supported versions: ${protocolVersions.join(", ")})`);
     }
     let parsedUrl;
     if (address instanceof URL2) {
@@ -2222,26 +2222,26 @@ var require_websocket = __commonJS(function(exports, module) {
     const request3 = isSecure ? https.request : http.request;
     const protocolSet = new Set;
     let perMessageDeflate;
-    opts.createConnection = opts.createConnection || (isSecure ? tlsConnect : netConnect);
-    opts.defaultPort = opts.defaultPort || defaultPort;
-    opts.port = parsedUrl.port || defaultPort;
-    opts.host = parsedUrl.hostname.startsWith("[") ? parsedUrl.hostname.slice(1, -1) : parsedUrl.hostname;
-    opts.headers = {
-      ...opts.headers,
-      "Sec-WebSocket-Version": opts.protocolVersion,
+    opts2.createConnection = opts2.createConnection || (isSecure ? tlsConnect : netConnect);
+    opts2.defaultPort = opts2.defaultPort || defaultPort;
+    opts2.port = parsedUrl.port || defaultPort;
+    opts2.host = parsedUrl.hostname.startsWith("[") ? parsedUrl.hostname.slice(1, -1) : parsedUrl.hostname;
+    opts2.headers = {
+      ...opts2.headers,
+      "Sec-WebSocket-Version": opts2.protocolVersion,
       "Sec-WebSocket-Key": key,
       Connection: "Upgrade",
       Upgrade: "websocket"
     };
-    opts.path = parsedUrl.pathname + parsedUrl.search;
-    opts.timeout = opts.handshakeTimeout;
-    if (opts.perMessageDeflate) {
+    opts2.path = parsedUrl.pathname + parsedUrl.search;
+    opts2.timeout = opts2.handshakeTimeout;
+    if (opts2.perMessageDeflate) {
       perMessageDeflate = new PerMessageDeflate({
-        ...opts.perMessageDeflate,
+        ...opts2.perMessageDeflate,
         isServer: false,
-        maxPayload: opts.maxPayload
+        maxPayload: opts2.maxPayload
       });
-      opts.headers["Sec-WebSocket-Extensions"] = format({
+      opts2.headers["Sec-WebSocket-Extensions"] = format({
         [PerMessageDeflate.extensionName]: perMessageDeflate.offer()
       });
     }
@@ -2252,36 +2252,36 @@ var require_websocket = __commonJS(function(exports, module) {
         }
         protocolSet.add(protocol);
       }
-      opts.headers["Sec-WebSocket-Protocol"] = protocols.join(",");
+      opts2.headers["Sec-WebSocket-Protocol"] = protocols.join(",");
     }
-    if (opts.origin) {
-      if (opts.protocolVersion < 13) {
-        opts.headers["Sec-WebSocket-Origin"] = opts.origin;
+    if (opts2.origin) {
+      if (opts2.protocolVersion < 13) {
+        opts2.headers["Sec-WebSocket-Origin"] = opts2.origin;
       } else {
-        opts.headers.Origin = opts.origin;
+        opts2.headers.Origin = opts2.origin;
       }
     }
     if (parsedUrl.username || parsedUrl.password) {
       const username = querystring.unescape(parsedUrl.username);
       const password = querystring.unescape(parsedUrl.password);
-      opts.auth = `${username}:${password}`;
+      opts2.auth = `${username}:${password}`;
     }
     if (isIpcUrl) {
-      const i = opts.path.indexOf(":");
+      const i = opts2.path.indexOf(":");
       if (i === -1) {
-        opts.socketPath = opts.path;
-        opts.path = "";
+        opts2.socketPath = opts2.path;
+        opts2.path = "";
       } else {
-        opts.socketPath = opts.path.slice(0, i);
-        opts.path = opts.path.slice(i + 1);
+        opts2.socketPath = opts2.path.slice(0, i);
+        opts2.path = opts2.path.slice(i + 1);
       }
     }
     let req;
-    if (opts.followRedirects) {
+    if (opts2.followRedirects) {
       if (websocket._redirects === 0) {
         websocket._originalIpc = isIpcUrl;
         websocket._originalSecure = isSecure;
-        websocket._originalHostOrSocketPath = isIpcUrl ? opts.socketPath : parsedUrl.host;
+        websocket._originalHostOrSocketPath = isIpcUrl ? opts2.socketPath : parsedUrl.host;
         const headers = options && options.headers;
         options = { ...options, headers: {} };
         if (headers) {
@@ -2290,20 +2290,20 @@ var require_websocket = __commonJS(function(exports, module) {
           }
         }
       } else if (websocket.listenerCount("redirect") === 0) {
-        const isSameHost = isIpcUrl ? websocket._originalIpc ? opts.socketPath === websocket._originalHostOrSocketPath : false : websocket._originalIpc ? false : parsedUrl.host === websocket._originalHostOrSocketPath;
+        const isSameHost = isIpcUrl ? websocket._originalIpc ? opts2.socketPath === websocket._originalHostOrSocketPath : false : websocket._originalIpc ? false : parsedUrl.host === websocket._originalHostOrSocketPath;
         if (!isSameHost || websocket._originalSecure && !isSecure) {
-          delete opts.headers.authorization;
-          delete opts.headers.cookie;
+          delete opts2.headers.authorization;
+          delete opts2.headers.cookie;
           if (!isSameHost)
-            delete opts.headers.host;
-          opts.auth = undefined;
+            delete opts2.headers.host;
+          opts2.auth = undefined;
         }
       }
-      if (opts.auth && !options.headers.authorization) {
-        options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
+      if (opts2.auth && !options.headers.authorization) {
+        options.headers.authorization = "Basic " + Buffer.from(opts2.auth).toString("base64");
       }
       try {
-        req = websocket._req = request3(opts);
+        req = websocket._req = request3(opts2);
       } catch (err) {
         if (websocket._redirects === 0)
           throw err;
@@ -2314,9 +2314,9 @@ var require_websocket = __commonJS(function(exports, module) {
         websocket.emit("redirect", websocket.url, req);
       }
     } else {
-      req = websocket._req = request3(opts);
+      req = websocket._req = request3(opts2);
     }
-    if (opts.timeout) {
+    if (opts2.timeout) {
       req.on("timeout", () => {
         abortHandshake(websocket, req, "Opening handshake has timed out");
       });
@@ -2337,8 +2337,8 @@ var require_websocket = __commonJS(function(exports, module) {
         return;
       const location = res.headers.location;
       const statusCode = res.statusCode;
-      if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
-        if (++websocket._redirects > opts.maxRedirects) {
+      if (location && opts2.followRedirects && statusCode >= 300 && statusCode < 400) {
+        if (++websocket._redirects > opts2.maxRedirects) {
           abortHandshake(websocket, req, "Maximum redirects exceeded");
           return;
         }
@@ -2421,20 +2421,20 @@ var require_websocket = __commonJS(function(exports, module) {
         websocket._extensions[PerMessageDeflate.extensionName] = perMessageDeflate;
       }
       websocket.setSocket(socket, head, {
-        allowSynchronousEvents: opts.allowSynchronousEvents,
-        generateMask: opts.generateMask,
-        maxBufferedChunks: opts.maxBufferedChunks,
-        maxFragments: opts.maxFragments,
-        maxPayload: opts.maxPayload,
-        skipUTF8Validation: opts.skipUTF8Validation
+        allowSynchronousEvents: opts2.allowSynchronousEvents,
+        generateMask: opts2.generateMask,
+        maxBufferedChunks: opts2.maxBufferedChunks,
+        maxFragments: opts2.maxFragments,
+        maxPayload: opts2.maxPayload,
+        skipUTF8Validation: opts2.skipUTF8Validation
       });
     });
-    if (opts.finishRequest) {
-      opts.finishRequest(req, websocket);
+    if (opts2.finishRequest) {
+      opts2.finishRequest(req, websocket);
     } else {
       req.end();
     }
-    return opts;
+    return opts2;
   }
   function emitErrorAndClose(websocket, err) {
     websocket._readyState = WebSocket.CLOSING;
@@ -2483,10 +2483,10 @@ var require_websocket = __commonJS(function(exports, module) {
       process.nextTick(cb, err);
     }
   }
-  function receiverOnConclude(code, reason) {
+  function receiverOnConclude(code2, reason) {
     const websocket = this[kWebSocket];
     websocket._closeFrameReceived = true;
-    websocket._closeCode = code;
+    websocket._closeCode = code2;
     if (reason.length === 0) {
       websocket._closeMessage = EMPTY_BUFFER;
     } else {
@@ -2497,10 +2497,10 @@ var require_websocket = __commonJS(function(exports, module) {
       return;
     websocket._socket.removeListener("data", socketOnData);
     process.nextTick(resume, websocket._socket);
-    if (code === 1005)
+    if (code2 === 1005)
       websocket.close();
     else
-      websocket.close(code, reason);
+      websocket.close(code2, reason);
   }
   function receiverOnDrain() {
     const websocket = this[kWebSocket];
@@ -2717,14 +2717,14 @@ var require_subprotocol = __commonJS(function(exports, module) {
     let end = -1;
     let i = 0;
     for (i;i < header.length; i++) {
-      const code = header.charCodeAt(i);
-      if (end === -1 && tokenChars[code] === 1) {
+      const code2 = header.charCodeAt(i);
+      if (end === -1 && tokenChars[code2] === 1) {
         if (start === -1)
           start = i;
-      } else if (i !== 0 && (code === 32 || code === 9)) {
+      } else if (i !== 0 && (code2 === 32 || code2 === 9)) {
         if (end === -1 && start !== -1)
           end = i;
-      } else if (code === 44) {
+      } else if (code2 === 44) {
         if (start === -1) {
           throw new SyntaxError(`Unexpected character at index ${i}`);
         }
@@ -2957,9 +2957,9 @@ var require_websocket_server = __commonJS(function(exports, module) {
           req
         };
         if (this.options.verifyClient.length === 2) {
-          this.options.verifyClient(info, (verified, code, message, headers) => {
+          this.options.verifyClient(info, (verified, code2, message, headers) => {
             if (!verified) {
-              return abortHandshake(socket, code || 401, message, headers);
+              return abortHandshake(socket, code2 || 401, message, headers);
             }
             this.completeUpgrade(extensions, key, protocols, req, socket, head, cb);
           });
@@ -3042,8 +3042,8 @@ var require_websocket_server = __commonJS(function(exports, module) {
   function socketOnError() {
     this.destroy();
   }
-  function abortHandshake(socket, code, message, headers) {
-    message = message || http.STATUS_CODES[code];
+  function abortHandshake(socket, code2, message, headers) {
+    message = message || http.STATUS_CODES[code2];
     headers = {
       Connection: "close",
       "Content-Type": "text/html",
@@ -3051,19 +3051,19 @@ var require_websocket_server = __commonJS(function(exports, module) {
       ...headers
     };
     socket.once("finish", socket.destroy);
-    socket.end(`HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r
+    socket.end(`HTTP/1.1 ${code2} ${http.STATUS_CODES[code2]}\r
 ` + Object.keys(headers).map((h) => `${h}: ${headers[h]}`).join(`\r
 `) + `\r
 \r
 ` + message);
   }
-  function abortHandshakeOrEmitwsClientError(server, req, socket, code, message, headers) {
+  function abortHandshakeOrEmitwsClientError(server, req, socket, code2, message, headers) {
     if (server.listenerCount("wsClientError")) {
       const err = new Error(message);
       Error.captureStackTrace(err, abortHandshakeOrEmitwsClientError);
       server.emit("wsClientError", err, socket, req);
     } else {
-      abortHandshake(socket, code, message, headers);
+      abortHandshake(socket, code2, message, headers);
     }
   }
 });
@@ -3087,10 +3087,10 @@ var init_src = __esm(() => {
   BrowserError = class BrowserError extends Error {
     code;
     data;
-    constructor(code, message, data) {
+    constructor(code2, message, data) {
       super(message);
       this.name = "BrowserError";
-      this.code = code;
+      this.code = code2;
       this.data = data;
     }
     toJSON() {
@@ -3137,9 +3137,9 @@ function browsersDir() {
     join(dshDataDir(), "browsers"),
     join(dshDataDir(), ".browsers")
   ];
-  for (const c of cands)
-    if (existsSync(c))
-      return resolve(c);
+  for (const c2 of cands)
+    if (existsSync(c2))
+      return resolve(c2);
   return resolve(cands[0]);
 }
 function paths() {
@@ -3151,7 +3151,8 @@ function paths() {
     profiles: join(data, "profiles"),
     shots: join(data, "shots"),
     downloads: join(data, "downloads"),
-    traces: join(data, "traces")
+    traces: join(data, "traces"),
+    sessions: join(data, "sessions")
   };
 }
 function ensureDir(dir) {
@@ -3168,7 +3169,7 @@ var init_paths = __esm(() => {
 // packages/daemon/src/model/inject.ts
 var INJECT_FN, FIND_BY_INDEX_FN, CLEANUP_FN;
 var init_inject = __esm(() => {
-  INJECT_FN = String.raw`(gen) => {
+  INJECT_FN = String.raw`(gen, stamp) => {
   const MAX = 4000;
   const INTERACTIVE_ROLES = new Set(['button','link','textbox','searchbox','combobox','listbox','option','checkbox','radio','switch','slider','spinbutton','menuitem','menuitemcheckbox','menuitemradio','tab','treeitem','gridcell']);
   const INTERACTIVE_TAGS = new Set(['A','BUTTON','INPUT','SELECT','TEXTAREA','SUMMARY','OPTION']);
@@ -3339,8 +3340,8 @@ var init_inject = __esm(() => {
           if (tag === 'IMG') d.text = extra.alt || '';
           if (tag === 'DIALOG' || role === 'dialog') d.open = el.hasAttribute('open');
           out.push(d);
-          el.__aib = idx;
-          el.__aibg = gen;
+          // stamp=false：只读采集（diff / find），不能覆盖快照写入的代际号。
+          if (stamp !== false) { el.__aib = idx; el.__aibg = gen; }
           myOwner = idx;
         }
       }
@@ -3367,6 +3368,107 @@ var init_inject = __esm(() => {
 }`;
 });
 
+// packages/daemon/src/model/oopif.ts
+function frameKey(f) {
+  let id = f[FID];
+  if (!id) {
+    id = `oo${++fidCounter}`;
+    try {
+      f[FID] = id;
+    } catch {}
+  }
+  return id;
+}
+function framePathOf(f) {
+  try {
+    const parts = [];
+    let cur = f;
+    const main = f.page().mainFrame();
+    while (cur && cur !== main) {
+      parts.unshift(cur.name() || "iframe");
+      cur = cur.parentFrame();
+    }
+    return parts.join(" > ");
+  } catch {
+    return "iframe";
+  }
+}
+async function collectOopifElements(f, gen, stamp = true) {
+  try {
+    const src = INJECT_FN.trim();
+    const value = await f.evaluate((arg) => {
+      try {
+        const fn = (0, eval)("(" + arg.code + ")");
+        return fn(arg.g, arg.s);
+      } catch {
+        return null;
+      }
+    }, { code: src, g: gen, s: stamp !== false }).catch(() => null);
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+async function oopifElementHandle(f, idx, gen) {
+  try {
+    const handle = await f.evaluateHandle((a) => {
+      const all = document.querySelectorAll("*");
+      for (const el of all) {
+        const anyEl = el;
+        if (anyEl.__aib === a.idx && anyEl.__aibg === a.gen)
+          return el;
+      }
+      return null;
+    }, { idx, gen });
+    const el = handle.asElement();
+    if (!el) {
+      try {
+        await handle.dispose();
+      } catch {}
+      return;
+    }
+    return el;
+  } catch {
+    return;
+  }
+}
+async function oopifPagePoint(h) {
+  try {
+    const box = await h.handle.boundingBox();
+    if (!box)
+      return;
+    let off = { x: 0, y: 0 };
+    let cur = h.frame;
+    while (cur) {
+      let fe;
+      try {
+        fe = await cur.frameElement();
+      } catch {
+        fe = null;
+      }
+      if (!fe)
+        break;
+      const b = await fe.boundingBox().catch(() => null);
+      if (!b)
+        break;
+      off.x += b.x;
+      off.y += b.y;
+      const pf = cur.parentFrame();
+      if (!pf || pf === cur.page().mainFrame())
+        break;
+      cur = pf;
+    }
+    return { x: off.x + box.x + box.width / 2, y: off.y + box.y + box.height / 2 };
+  } catch {
+    return;
+  }
+}
+var fidCounter = 0, FID;
+var init_oopif = __esm(() => {
+  init_inject();
+  FID = Symbol.for("aib.fid");
+});
+
 // packages/daemon/src/model/snapshot.ts
 function nextGen() {
   return ++genCounter;
@@ -3387,7 +3489,7 @@ async function getFrames(cdp) {
   walk(frameTree, 0);
   return out;
 }
-async function collectFrameElements(cdp, frameId, gen = 0) {
+async function collectFrameElements(cdp, frameId, gen = 0, stamp = true) {
   let worldId;
   try {
     const res = await cdp.send("Page.createIsolatedWorld", {
@@ -3401,7 +3503,7 @@ async function collectFrameElements(cdp, frameId, gen = 0) {
   }
   try {
     const res = await cdp.send("Runtime.evaluate", {
-      expression: `(${INJECT_FN})(${gen})`,
+      expression: `(${INJECT_FN})(${gen}, ${stamp !== false})`,
       contextId: worldId,
       returnByValue: true,
       awaitPromise: false
@@ -3473,7 +3575,7 @@ function shortHref(href) {
   }
   return href.slice(0, 100);
 }
-function buildModel(elements, opts) {
+function buildModel(elements, opts2) {
   const refs = new Map;
   const byKey = new Map;
   const list = [];
@@ -3482,7 +3584,7 @@ function buildModel(elements, opts) {
     const interactive = e.interactive || isInteractiveRole(e.role);
     const keepForOutline = interactive || e.role === "heading" || e.landmark || e.role === "dialog" || e.role === "alertdialog";
     const keepForFull = keepForOutline || e.isText;
-    const keep = opts.detail === "outline" ? keepForOutline : keepForFull;
+    const keep = opts2.detail === "outline" ? keepForOutline : keepForFull;
     if (!keep)
       continue;
     if (e.isText && !e.interactive && !(e.text && e.text.trim()))
@@ -3490,7 +3592,7 @@ function buildModel(elements, opts) {
     n++;
     const ref = `@e${n}`;
     const key = elementKey(e);
-    const entry = { ref, idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key, rect: e.rect };
+    const entry = { ref, idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key, rect: e.rect, ...e.frameKey ? { frameKey: e.frameKey } : {} };
     refs.set(ref, entry);
     list.push(entry);
     const arr = byKey.get(key) ?? [];
@@ -3498,13 +3600,13 @@ function buildModel(elements, opts) {
     byKey.set(key, arr);
   }
   let visible = list;
-  if (opts.within) {
-    const w = refs.get(opts.within);
+  if (opts2.within) {
+    const w = refs.get(opts2.within);
     if (!w)
-      throw new BrowserError(ErrorCodes.STALE_REF, `当前快照里没有 ${opts.within}；请先调用 browser_snapshot 重新观察`);
+      throw new BrowserError(ErrorCodes.STALE_REF, `当前快照里没有 ${opts2.within}；请先调用 browser_snapshot 重新观察`);
     const ownerOf = new Map;
     for (const e of elements)
-      if (e.frameId === w.frameId)
+      if (e.frameId === w.frameId && (e.frameKey ?? "") === (w.frameKey ?? ""))
         ownerOf.set(e.i, e.owner);
     const inSubtree = (idx) => {
       let cur = ownerOf.get(idx);
@@ -3519,19 +3621,19 @@ function buildModel(elements, opts) {
     };
     const hasOwnerInfo = ownerOf.size > 0 && [...ownerOf.values()].some((v) => v !== undefined);
     if (hasOwnerInfo) {
-      visible = list.filter((r) => r.frameId === w.frameId && (r.idx === w.idx || inSubtree(r.idx)));
+      visible = list.filter((r) => r.frameId === w.frameId && (r.frameKey ?? "") === (w.frameKey ?? "") && (r.idx === w.idx || inSubtree(r.idx)));
     } else {
-      visible = list.filter((r) => r.frameId === w.frameId && r.idx >= w.idx && r.idx <= w.idx + 60);
+      visible = list.filter((r) => r.frameId === w.frameId && (r.frameKey ?? "") === (w.frameKey ?? "") && r.idx >= w.idx && r.idx <= w.idx + 60);
     }
   }
   const byKey2 = new Map;
   for (const e of elements)
-    byKey2.set(`${e.frameId}\x00${e.i}`, e);
+    byKey2.set(`${e.frameId}\x00${e.frameKey ?? ""}\x00${e.i}`, e);
   const FOLD_KEEP = 20;
   const FOLD_ROLES = new Set(["link", "listitem", "option", "row", "menuitem"]);
   let folded = 0;
   const lines = [];
-  const lineOf = (x) => " " + renderEntry(x, byKey2.get(`${x.frameId}\x00${x.idx}`), opts.detail);
+  const lineOf = (x) => " " + renderEntry(x, byKey2.get(`${x.frameId}\x00${x.frameKey ?? ""}\x00${x.idx}`), opts2.detail);
   let vi = 0;
   while (vi < visible.length) {
     const r = visible[vi];
@@ -3555,15 +3657,15 @@ function buildModel(elements, opts) {
     vi = vj;
   }
   let startLine = 0;
-  if (opts.cursor) {
-    const n = Number(Buffer.from(opts.cursor, "base64").toString("utf8"));
+  if (opts2.cursor) {
+    const n = Number(Buffer.from(opts2.cursor, "base64").toString("utf8"));
     if (Number.isFinite(n) && n >= 0)
       startLine = Math.min(n, lines.length);
   }
   const restLines = lines.slice(startLine);
   const full = restLines.join(`
 `);
-  const { text, truncated, bytes } = truncateAtBoundary(full, opts.budget);
+  const { text, truncated, bytes } = truncateAtBoundary(full, opts2.budget);
   let cursor;
   if (truncated) {
     const kept = text.split(`
@@ -3662,8 +3764,8 @@ function detectHumanHint() {
     if (document.querySelector('input[type="password"]:not([disabled])'))
       return "密码框";
     for (const f of Array.from(document.querySelectorAll("iframe"))) {
-      const s = (f.getAttribute("src") || "") + " " + (f.getAttribute("title") || "");
-      if (/captcha|recaptcha|hcaptcha|turnstile|challenge|验证/i.test(s))
+      const s2 = (f.getAttribute("src") || "") + " " + (f.getAttribute("title") || "");
+      if (/captcha|recaptcha|hcaptcha|turnstile|challenge|验证/i.test(s2))
         return "验证组件";
     }
     if (has('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="captcha" i], input[name*="verify" i], input[name*="vcode" i], input[id*="captcha" i]'))
@@ -3678,15 +3780,28 @@ function detectHumanHint() {
   } catch {}
   return "";
 }
-async function collectPageModel(ctx, opts = {}) {
+function frameDepth(f) {
+  try {
+    let d = 0, cur = f;
+    const main = f.page().mainFrame();
+    while (cur && cur !== main) {
+      d++;
+      cur = cur.parentFrame();
+    }
+    return d;
+  } catch {
+    return 1;
+  }
+}
+async function collectPageModel(ctx, opts2 = {}) {
   const frames = await getFrames(ctx.cdp);
   const elements = [];
   const isolatedWorlds = new Map;
   const main = frames.find((f) => f.depth === 0) ?? frames[0];
-  for (const f of frames.slice(0, opts.maxFrames ?? 20)) {
+  for (const f of frames.slice(0, opts2.maxFrames ?? 20)) {
     if (f.url.startsWith("about:") && f.depth > 0)
       continue;
-    const res = await collectFrameElements(ctx.cdp, f.frameId, opts.gen ?? 0);
+    const res = await collectFrameElements(ctx.cdp, f.frameId, opts2.gen ?? 0, opts2.stamp !== false);
     if (!res)
       continue;
     isolatedWorlds.set(f.frameId, res.worldId);
@@ -3695,6 +3810,31 @@ async function collectPageModel(ctx, opts = {}) {
       elements.push({ ...el, frameId: f.frameId, framePath });
     }
   }
+  try {
+    const treeKeys = new Set(frames.map((fr) => (fr.url || "") + "|" + (fr.name ?? "") + "|" + fr.depth));
+    const seen = new Set;
+    for (const f of ctx.page.frames()) {
+      if (f === ctx.page.mainFrame())
+        continue;
+      const url = String(f.url() || "");
+      if (url.startsWith("about:blank"))
+        continue;
+      const name = String(f.name() || "");
+      if (treeKeys.has(url + "|" + name + "|" + frameDepth(f)))
+        continue;
+      const key = frameKey(f);
+      if (seen.has(key))
+        continue;
+      const els = await collectOopifElements(f, opts2.gen ?? 0, opts2.stamp !== false);
+      if (!els.length)
+        continue;
+      seen.add(key);
+      const fpath = framePathOf(f);
+      for (const el of els) {
+        elements.push({ ...el, frameId: `oo:${key}`, framePath: `[iframe ${fpath}]`, frameKey: key });
+      }
+    }
+  } catch {}
   return { elements, frames, isolatedWorlds };
 }
 async function takeSnapshotWithElements(ctx) {
@@ -3738,6 +3878,7 @@ var WORLD_NAME = "dsh-aib", DEFAULT_BUDGET = 8192, sidCounter = 0, genCounter = 
 var init_snapshot = __esm(() => {
   init_src();
   init_inject();
+  init_oopif();
 });
 
 // packages/daemon/src/act/steps.ts
@@ -3748,51 +3889,83 @@ function keyOf(e) {
   const href = e.extra?.href ? `|${e.extra.href}` : "";
   return `${e.role}|${e.name}${href}`;
 }
-async function ensureWorld(tab, frameId) {
-  const cached = tab.snapshot?.isolatedWorlds.get(frameId);
+async function ensureWorld(tab2, frameId) {
+  const cached = tab2.snapshot?.isolatedWorlds.get(frameId);
   if (cached !== undefined)
     return cached;
-  const res = await tab.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib", grantUniveralAccess: false });
+  const res = await tab2.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib", grantUniveralAccess: false });
   const id = res.executionContextId;
-  if (tab.snapshot)
-    tab.snapshot.isolatedWorlds.set(frameId, id);
+  if (tab2.snapshot)
+    tab2.snapshot.isolatedWorlds.set(frameId, id);
   return id;
 }
-async function resolveRef(tab, ref) {
-  const snap = tab.snapshot;
+function oopifFrame(tab2, key) {
+  if (!key)
+    return;
+  for (const f of tab2.page.frames()) {
+    if (f === tab2.page.mainFrame())
+      continue;
+    if (frameKey(f) === key)
+      return f;
+  }
+  return;
+}
+async function resolveOopifHandle(tab2, entry, gen) {
+  const fr = oopifFrame(tab2, entry.frameKey);
+  if (!fr)
+    return;
+  const h = await oopifElementHandle(fr, entry.idx, gen);
+  if (!h)
+    return;
+  return { frame: fr, handle: h };
+}
+async function resolveRef(tab2, ref) {
+  const snap = tab2.snapshot;
   if (!snap)
     throw new BrowserError(ErrorCodes.STALE_REF, "还没有快照；先调用 browser_snapshot 或 browser_open");
   let entry = snap.refs.get(ref);
   if (!entry) {
     throw new BrowserError(ErrorCodes.STALE_REF, `快照 ${snap.sid} 中没有 ${ref}；请重新调用 browser_snapshot`);
   }
-  let worldId = await ensureWorld(tab, entry.frameId);
-  const exists = await objectIdOf(tab, entry, worldId).then(Boolean).catch(() => false);
+  if (entry.frameKey) {
+    const h = await resolveOopifHandle(tab2, entry, snap.gen);
+    if (h)
+      return { entry, rebound: false, worldId: -1, oopif: h };
+    const fresh = await findUniqueByKey(tab2, entry.key, snap.gen);
+    if (fresh?.frameKey) {
+      const h2 = await resolveOopifHandle(tab2, fresh, snap.gen);
+      if (h2)
+        return { entry: fresh, rebound: true, worldId: -1, oopif: h2 };
+    }
+    throw new BrowserError(ErrorCodes.STALE_REF, `${ref} 已不在该跨域 iframe 页面上（页面已重渲染）；请重新调用 browser_snapshot`, { ref });
+  }
+  let worldId = await ensureWorld(tab2, entry.frameId);
+  const exists = await objectIdOf(tab2, entry, worldId).then(Boolean).catch(() => false);
   if (!exists) {
-    const fresh = await findUniqueByKey(tab, entry.key, snap.gen);
+    const fresh = await findUniqueByKey(tab2, entry.key, snap.gen);
     if (!fresh) {
       throw new BrowserError(ErrorCodes.STALE_REF, `${ref} 已不在页面上（页面已重渲染）；请重新调用 browser_snapshot`, { ref });
     }
     entry = fresh;
-    worldId = await ensureWorld(tab, entry.frameId);
+    worldId = await ensureWorld(tab2, entry.frameId);
     return { entry, rebound: true, worldId };
   }
   return { entry, rebound: false, worldId };
 }
-async function findUniqueByKey(tab, key, gen) {
-  const { elements, isolatedWorlds } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: "", detail: "outline" }, { gen });
+async function findUniqueByKey(tab2, key, gen) {
+  const { elements, isolatedWorlds } = await collectPageModel({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, sid: "", detail: "outline" }, { gen });
   const hits = elements.filter((e) => keyOf(e) === key);
   if (hits.length !== 1)
     return;
   const e = hits[0];
-  if (tab.snapshot)
+  if (tab2.snapshot)
     for (const [fid, wid] of isolatedWorlds)
-      tab.snapshot.isolatedWorlds.set(fid, wid);
-  return { ref: "@rebind", idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key };
+      tab2.snapshot.isolatedWorlds.set(fid, wid);
+  return { ref: "@rebind", idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key, ...e.frameKey ? { frameKey: e.frameKey } : {} };
 }
-async function objectIdOf(tab, entry, worldId, gen) {
-  const g = gen ?? tab.snapshot?.gen ?? 0;
-  const res = await tab.cdp.send("Runtime.callFunctionOn", {
+async function objectIdOf(tab2, entry, worldId, gen) {
+  const g = gen ?? tab2.snapshot?.gen ?? 0;
+  const res = await tab2.cdp.send("Runtime.callFunctionOn", {
     functionDeclaration: FIND_DECL,
     executionContextId: worldId,
     arguments: [{ value: entry.idx }, { value: g }],
@@ -3800,21 +3973,56 @@ async function objectIdOf(tab, entry, worldId, gen) {
   });
   return res?.result?.objectId;
 }
-async function getObjectId(tab, entry, worldId) {
-  const id = await objectIdOf(tab, entry, worldId);
+async function getObjectId(tab2, entry, worldId) {
+  const id = await objectIdOf(tab2, entry, worldId);
   if (!id)
     throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在页面里定位元素（${entry.role} ${entry.name}）；请重新 snapshot`);
   return id;
 }
-async function scrollIntoViewAndRect(tab, entry, worldId) {
-  const objectId = await getObjectId(tab, entry, worldId);
-  await tab.cdp.send("Runtime.callFunctionOn", {
+async function oopifPoint(o) {
+  return oopifPagePoint(o);
+}
+async function oopifClickAct(o, opts2 = {}) {
+  const btn = opts2.button === "right" ? "right" : opts2.button === "middle" ? "middle" : "left";
+  try {
+    await o.handle.scrollIntoViewIfNeeded({ timeout: 1500 });
+  } catch {}
+  if (opts2.clickCount === 2)
+    await o.handle.dblclick({ button: btn, timeout: 5000 });
+  else
+    await o.handle.click({ button: btn, timeout: 5000 });
+}
+async function oopifFocusEditable(o) {
+  return await o.handle.evaluate((el) => !!(el.isContentEditable || el.getAttribute("contenteditable") !== null));
+}
+async function hitTest(tab2, x, y, objectIdInWorld) {
+  try {
+    const r = await tab2.cdp.send("Runtime.callFunctionOn", {
+      objectId: objectIdInWorld,
+      functionDeclaration: `function(x, y){
+        const top = document.elementFromPoint(x, y);
+        if (!top) return { ok: false, top: '(页面外)' };
+        if (top === this || this.contains(top) || top.contains(this)) return { ok: true };
+        const d = (el) => { const t = (el.innerText || el.getAttribute('aria-label') || el.id || '').trim().replace(/s+/g, ' ').slice(0, 30); return el.tagName.toLowerCase() + (t ? ' "' + t + '"' : '') };
+        return { ok: false, top: d(top) };
+      }`,
+      arguments: [{ value: x }, { value: y }],
+      returnByValue: true
+    });
+    return r?.result?.value ?? { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
+async function scrollIntoViewAndRect(tab2, entry, worldId) {
+  const objectId = await getObjectId(tab2, entry, worldId);
+  await tab2.cdp.send("Runtime.callFunctionOn", {
     objectId,
     functionDeclaration: `function(){ const r = this.getBoundingClientRect();
       if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); }`
   });
   await sleep(60);
-  const res = await tab.cdp.send("Runtime.callFunctionOn", {
+  const res = await tab2.cdp.send("Runtime.callFunctionOn", {
     objectId,
     functionDeclaration: `function(){ const r = this.getBoundingClientRect();
       return { x: r.left + r.width/2, y: r.top + r.height/2, w: r.width, h: r.height, disabled: !!this.disabled, visible: r.width > 0 && r.height > 0 }; }`,
@@ -3825,52 +4033,106 @@ async function scrollIntoViewAndRect(tab, entry, worldId) {
     throw new BrowserError(ErrorCodes.NOT_FOUND, "元素不可见或被隐藏；请重新 snapshot");
   return v;
 }
-async function clickAt(tab, x, y, button = "left", clickCount = 1) {
+async function clickAt(tab2, x, y, button = "left", clickCount = 1) {
   const buttons = button === "left" ? 1 : button === "right" ? 2 : 4;
-  await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
-  await tab.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons, clickCount });
-  await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount });
+  await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+  await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons, clickCount });
+  await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount });
 }
-async function pressKey(tab, key, modifiers = 0) {
+async function pressKey(tab2, key, modifiers = 0) {
   const m = KEY_MAP[key] ?? { key, code: key, keyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0 };
-  await tab.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: m.key, code: m.code, windowsVirtualKeyCode: m.keyCode, nativeVirtualKeyCode: m.keyCode, text: key === "Enter" ? "\r" : undefined, modifiers });
-  await tab.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: m.key, code: m.code, windowsVirtualKeyCode: m.keyCode, nativeVirtualKeyCode: m.keyCode, modifiers });
+  await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: m.key, code: m.code, windowsVirtualKeyCode: m.keyCode, nativeVirtualKeyCode: m.keyCode, text: key === "Enter" ? "\r" : undefined, modifiers });
+  await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: m.key, code: m.code, windowsVirtualKeyCode: m.keyCode, nativeVirtualKeyCode: m.keyCode, modifiers });
 }
 async function performStep(ctx) {
-  const { tab, step } = ctx;
+  const { tab: tab2, step } = ctx;
   switch (step.type) {
     case "click": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const r = await scrollIntoViewAndRect(tab, entry, worldId);
+      const res = await resolveRef(tab2, step.ref);
+      if (res.oopif) {
+        const dis = await res.oopif.handle.evaluate((el) => !!el.disabled).catch(() => false);
+        if (dis)
+          throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法点击`);
+        await oopifClickAct(res.oopif, { button: step.button ?? "left" });
+        return { rebound: res.rebound };
+      }
+      const { entry, rebound, worldId } = res;
+      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
       if (r.disabled)
         throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法点击`);
-      await clickAt(tab, r.x, r.y, step.button ?? "left");
+      const oid = await getObjectId(tab2, entry, worldId);
+      let hit = await hitTest(tab2, r.x, r.y, oid);
+      if (!hit.ok) {
+        await tab2.cdp.send("Runtime.callFunctionOn", { objectId: oid, functionDeclaration: 'function(){ this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }) }' }).catch(() => {});
+        await sleep(80);
+        const r2 = await scrollIntoViewAndRect(tab2, entry, worldId);
+        hit = await hitTest(tab2, r2.x, r2.y, oid);
+        if (hit.ok) {
+          await clickAt(tab2, r2.x, r2.y, step.button ?? "left");
+          return { rebound, retried: true };
+        }
+      }
+      if (!hit.ok) {
+        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 被遮挡：点击位置上方是 ${hit.top || "其他元素"}。可用 browser_snapshot(within) 查看遮挡层，或先关闭遮罩/弹层`, { obscured: true, ref: step.ref, top: hit.top });
+      }
+      await clickAt(tab2, r.x, r.y, step.button ?? "left");
       return { rebound };
     }
+    case "clickAt": {
+      const x = Number(step.x), y = Number(step.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y))
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "clickAt 需要数值坐标 x/y");
+      await clickAt(tab2, x, y, step.button ?? "left");
+      return {};
+    }
+    case "moveTo": {
+      const x = Number(step.x), y = Number(step.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y))
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "moveTo 需要数值坐标 x/y");
+      await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+      return {};
+    }
     case "dblclick": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const r = await scrollIntoViewAndRect(tab, entry, worldId);
+      const res = await resolveRef(tab2, step.ref);
+      if (res.oopif) {
+        await oopifClickAct(res.oopif, { clickCount: 2 });
+        return { rebound: res.rebound };
+      }
+      const { entry, rebound, worldId } = res;
+      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
       if (r.disabled)
         throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法双击`);
-      await clickAt(tab, r.x, r.y, "left", 1);
+      await clickAt(tab2, r.x, r.y, "left", 1);
       await sleep(40);
-      await clickAt(tab, r.x, r.y, "left", 2);
+      await clickAt(tab2, r.x, r.y, "left", 2);
       return { rebound };
     }
     case "rightClick": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const r = await scrollIntoViewAndRect(tab, entry, worldId);
-      await clickAt(tab, r.x, r.y, "right");
+      const res = await resolveRef(tab2, step.ref);
+      if (res.oopif) {
+        await oopifClickAct(res.oopif, { button: "right" });
+        return { rebound: res.rebound };
+      }
+      const { entry, rebound, worldId } = res;
+      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+      await clickAt(tab2, r.x, r.y, "right");
       return { rebound };
     }
     case "scrollTo": {
       if (step.ref) {
-        const { entry, worldId } = await resolveRef(tab, step.ref);
-        await scrollIntoViewAndRect(tab, entry, worldId);
+        const sres = await resolveRef(tab2, step.ref);
+        if (sres.oopif) {
+          try {
+            await sres.oopif.handle.scrollIntoViewIfNeeded({ timeout: 1500 });
+          } catch {}
+          return {};
+        }
+        const { entry, worldId } = sres;
+        await scrollIntoViewAndRect(tab2, entry, worldId);
         return {};
       }
       if (step.text) {
-        const ok = await tab.page.evaluate((t) => {
+        const ok2 = await tab2.page.evaluate((t) => {
           const all = document.querySelectorAll("p,li,h1,h2,h3,h4,h5,h6,span,a,div,td,th,article,section");
           for (const el of all) {
             const r = el.getBoundingClientRect();
@@ -3881,44 +4143,89 @@ async function performStep(ctx) {
           }
           return false;
         }, step.text).catch(() => false);
-        if (!ok)
+        if (!ok2)
           throw new BrowserError(ErrorCodes.NOT_FOUND, `页面上找不到包含 ${JSON.stringify(step.text)} 的可见元素`);
         return {};
       }
       const y = Number(step.y ?? 0), x = Number(step.x ?? 0);
-      await tab.page.evaluate((tx, ty) => window.scrollTo(tx, ty), x, y).catch(() => {});
+      await tab2.page.evaluate((pos) => window.scrollTo(pos.x, pos.y), { x, y }).catch(() => {});
       return {};
     }
     case "drag": {
-      const a = await resolveRef(tab, step.from);
-      const b = await resolveRef(tab, step.to);
-      const ra = await scrollIntoViewAndRect(tab, a.entry, a.worldId);
-      const rb0 = await scrollIntoViewAndRect(tab, b.entry, b.worldId);
-      const ra2 = await scrollIntoViewAndRect(tab, a.entry, a.worldId);
-      const rb2 = await scrollIntoViewAndRect(tab, b.entry, b.worldId);
+      const a = await resolveRef(tab2, step.from);
+      if (a.oopif) {
+        const b = await resolveRef(tab2, step.to);
+        if (!b.oopif || b.oopif.frame !== a.oopif.frame)
+          throw new BrowserError(ErrorCodes.BAD_PARAMS, "drag 暂不支持跨 iframe/主页面拖拽；同 iframe 内或先用坐标 click/scroll 组合");
+        await a.oopif.handle.dragTo(b.oopif.handle, { timeout: 8000, force: true });
+        return { rebound: a.rebound || b.rebound };
+      }
+      const b = await resolveRef(tab2, step.to);
+      const ra = await scrollIntoViewAndRect(tab2, a.entry, a.worldId);
+      const rb0 = await scrollIntoViewAndRect(tab2, b.entry, b.worldId);
+      const ra2 = await scrollIntoViewAndRect(tab2, a.entry, a.worldId);
+      const rb2 = await scrollIntoViewAndRect(tab2, b.entry, b.worldId);
       const steps = Math.max(2, Math.min(Number(step.steps ?? 12), 40));
       const { x: sx, y: sy } = ra2, { x: ex, y: ey } = rb2;
-      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy, button: "none", buttons: 0 });
-      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", buttons: 1, clickCount: 1 });
+      await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy, button: "none", buttons: 0 });
+      await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", buttons: 1, clickCount: 1 });
       for (let i = 1;i <= steps; i++) {
         const t = i / steps;
-        await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sx + (ex - sx) * t, y: sy + (ey - sy) * t, button: "left", buttons: 1 });
+        await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sx + (ex - sx) * t, y: sy + (ey - sy) * t, button: "left", buttons: 1 });
         await sleep(12);
       }
-      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", buttons: 0, clickCount: 1 });
+      await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", buttons: 0, clickCount: 1 });
       return { rebound: a.rebound || b.rebound };
     }
     case "fill":
     case "type": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const r = await scrollIntoViewAndRect(tab, entry, worldId);
+      const fres = await resolveRef(tab2, step.ref);
+      if (fres.oopif) {
+        const h = fres.oopif.handle;
+        const dis = await h.evaluate((el) => !!el.disabled).catch(() => false);
+        if (dis)
+          throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态`);
+        await oopifClickAct(fres.oopif);
+        const editable = await oopifFocusEditable(fres.oopif);
+        if (step.type === "fill") {
+          if (editable) {
+            await h.evaluate((el) => {
+              el.focus();
+              const sel = getSelection();
+              if (!sel)
+                return;
+              const r = document.createRange();
+              r.selectNodeContents(el);
+              sel.removeAllRanges();
+              sel.addRange(r);
+            }).catch(() => {});
+            await h.press("Backspace").catch(() => {});
+          } else {
+            await h.evaluate((el) => {
+              if (typeof el.select === "function")
+                el.select();
+            }).catch(() => {});
+            await h.press(process.platform === "darwin" ? "Meta+a" : "Control+a").catch(() => {});
+            await h.press("Backspace").catch(() => {});
+          }
+        }
+        if (step.text)
+          await h.evaluate((el, t) => {
+            document.execCommand && document.execCommand("insertText", false, t);
+          }, step.text).catch(() => {});
+        if (step.type === "type" && step.submit)
+          await h.press("Enter").catch(() => {});
+        return { rebound: fres.rebound };
+      }
+      const { entry, rebound, worldId } = fres;
+      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
       if (r.disabled)
         throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态`);
-      await clickAt(tab, r.x, r.y);
+      await clickAt(tab2, r.x, r.y);
       await sleep(30);
       const isEditable = await (async () => {
-        const objectId = await getObjectId(tab, entry, worldId);
-        const r = await tab.cdp.send("Runtime.callFunctionOn", {
+        const objectId = await getObjectId(tab2, entry, worldId);
+        const r = await tab2.cdp.send("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: `function(){ return !!(this.isContentEditable || this.getAttribute && this.getAttribute('contenteditable') !== null); }`,
           returnByValue: true
@@ -3927,36 +4234,45 @@ async function performStep(ctx) {
       })();
       if (step.type === "fill") {
         if (isEditable) {
-          const objectId = await getObjectId(tab, entry, worldId);
-          await tab.cdp.send("Runtime.callFunctionOn", {
+          const objectId = await getObjectId(tab2, entry, worldId);
+          await tab2.cdp.send("Runtime.callFunctionOn", {
             objectId,
             functionDeclaration: `function(){ this.focus(); const sel = getSelection(); const r = document.createRange(); r.selectNodeContents(this); sel.removeAllRanges(); sel.addRange(r); }`
           }).catch(() => {});
-          await pressKey(tab, "Backspace");
+          await pressKey(tab2, "Backspace");
         } else {
-          const objectId = await getObjectId(tab, entry, worldId);
-          const selected = await tab.cdp.send("Runtime.callFunctionOn", {
+          const objectId = await getObjectId(tab2, entry, worldId);
+          const selected = await tab2.cdp.send("Runtime.callFunctionOn", {
             objectId,
             functionDeclaration: `function(){ if (typeof this.select === 'function' && (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA')) { this.select(); return true; } return false; }`,
             returnByValue: true
           });
           if (!selected?.result?.value) {
-            await tab.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-            await tab.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+            await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+            await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
           }
-          await pressKey(tab, "Backspace");
+          await pressKey(tab2, "Backspace");
         }
       }
       if (step.text)
-        await tab.cdp.send("Input.insertText", { text: step.text });
+        await tab2.cdp.send("Input.insertText", { text: step.text });
       if (step.type === "type" && step.submit)
-        await pressKey(tab, "Enter");
+        await pressKey(tab2, "Enter");
       return { rebound };
     }
     case "select": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const objectId = await getObjectId(tab, entry, worldId);
-      const res = await tab.cdp.send("Runtime.callFunctionOn", {
+      const sres = await resolveRef(tab2, step.ref);
+      if (sres.oopif) {
+        try {
+          await sres.oopif.handle.selectOption(step.value, { timeout: 5000 });
+        } catch (e) {
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在该 iframe 的下拉框 ${step.ref} 选择 ${JSON.stringify(step.value)}：${e?.message ?? e}`);
+        }
+        return { rebound: sres.rebound };
+      }
+      const { entry, rebound, worldId } = sres;
+      const objectId = await getObjectId(tab2, entry, worldId);
+      const res = await tab2.cdp.send("Runtime.callFunctionOn", {
         objectId,
         functionDeclaration: `function(val){
           if (this.tagName === 'SELECT') {
@@ -3980,10 +4296,18 @@ async function performStep(ctx) {
     }
     case "check":
     case "uncheck": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const objectId = await getObjectId(tab, entry, worldId);
+      const res = await resolveRef(tab2, step.ref);
+      if (res.oopif) {
+        const want = step.type === "check";
+        const cur = await res.oopif.handle.isChecked().catch(() => null);
+        if (cur !== want)
+          await res.oopif.handle.click({ timeout: 5000 });
+        return { rebound: res.rebound };
+      }
+      const { entry, rebound, worldId } = res;
+      const objectId = await getObjectId(tab2, entry, worldId);
       const want = step.type === "check";
-      await tab.cdp.send("Runtime.callFunctionOn", {
+      await tab2.cdp.send("Runtime.callFunctionOn", {
         objectId,
         functionDeclaration: `function(want){ if (this.checked === want) return; this.click(); }`,
         arguments: [{ value: want }],
@@ -3992,52 +4316,81 @@ async function performStep(ctx) {
       return { rebound };
     }
     case "hover": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const r = await scrollIntoViewAndRect(tab, entry, worldId);
-      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
+      const res = await resolveRef(tab2, step.ref);
+      if (res.oopif) {
+        try {
+          await res.oopif.handle.hover({ timeout: 4000 });
+        } catch {}
+        return { rebound: res.rebound };
+      }
+      const { entry, rebound, worldId } = res;
+      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+      await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
       return { rebound };
     }
     case "press": {
       if (step.ref) {
-        const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-        const r = await scrollIntoViewAndRect(tab, entry, worldId);
-        await clickAt(tab, r.x, r.y);
-        await pressKey(tab, step.key);
+        const res = await resolveRef(tab2, step.ref);
+        if (res.oopif) {
+          await oopifClickAct(res.oopif);
+          await res.oopif.handle.press(step.key, { timeout: 4000 }).catch(() => {});
+          return { rebound: res.rebound };
+        }
+        const { entry, rebound, worldId } = res;
+        const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+        await clickAt(tab2, r.x, r.y);
+        await pressKey(tab2, step.key);
         return { rebound };
       }
-      await pressKey(tab, step.key);
+      await pressKey(tab2, step.key);
       return {};
     }
     case "scroll": {
       if (step.ref) {
-        const { entry, worldId } = await resolveRef(tab, step.ref);
-        await scrollIntoViewAndRect(tab, entry, worldId);
+        const sres = await resolveRef(tab2, step.ref);
+        if (sres.oopif) {
+          try {
+            await sres.oopif.handle.scrollIntoViewIfNeeded({ timeout: 1500 });
+          } catch {}
+          return {};
+        }
+        const { entry, worldId } = sres;
+        await scrollIntoViewAndRect(tab2, entry, worldId);
         if (!step.dy && !step.dx)
           return {};
       }
-      await tab.cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 640, y: 400, deltaX: step.dx ?? 0, deltaY: step.dy ?? 0 });
+      await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 640, y: 400, deltaX: step.dx ?? 0, deltaY: step.dy ?? 0 });
       return {};
     }
     case "upload": {
-      const { entry, rebound, worldId } = await resolveRef(tab, step.ref);
-      const objectId = await getObjectId(tab, entry, worldId);
-      const desc = await tab.cdp.send("DOM.describeNode", { objectId });
+      const ures = await resolveRef(tab2, step.ref);
+      if (ures.oopif) {
+        try {
+          await ures.oopif.handle.setInputFiles(step.paths, { timeout: 5000 });
+        } catch (e) {
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在该 iframe 的文件输入框设置文件：${e?.message ?? e}`);
+        }
+        return { rebound: ures.rebound };
+      }
+      const { entry, rebound, worldId } = ures;
+      const objectId = await getObjectId(tab2, entry, worldId);
+      const desc = await tab2.cdp.send("DOM.describeNode", { objectId });
       const backendNodeId = desc?.node?.backendNodeId;
       if (!backendNodeId)
         throw new BrowserError(ErrorCodes.NOT_FOUND, "无法定位文件输入框");
-      await tab.cdp.send("DOM.setFileInputFiles", { files: step.paths, backendNodeId });
+      await tab2.cdp.send("DOM.setFileInputFiles", { files: step.paths, backendNodeId });
       return { rebound };
     }
     case "back":
     case "forward":
     case "reload": {
       if (step.type === "back")
-        await tab.page.goBack({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+        await tab2.page.goBack({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
       else if (step.type === "forward")
-        await tab.page.goForward({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+        await tab2.page.goForward({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
       else
-        await tab.page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
-      tab.snapshot = undefined;
+        await tab2.page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+      tab2.snapshot = undefined;
       return {};
     }
     default:
@@ -4049,6 +4402,7 @@ var init_steps = __esm(() => {
   init_src();
   init_inject();
   init_snapshot();
+  init_oopif();
   FIND_DECL = FIND_BY_INDEX_FN.trim().replace(/^\(idx\)\s*=>/, "function(idx)");
   KEY_MAP = {
     Enter: { key: "Enter", code: "Enter", keyCode: 13 },
@@ -4094,8 +4448,8 @@ function createJournal() {
 function createNetState() {
   return { requests: new Map, order: [], blocked: [], lastActivityAt: 0 };
 }
-function attachTabEvents(tab, cdp) {
-  const j = tab.journal;
+function attachTabEvents(tab2, cdp) {
+  const j = tab2.journal;
   const cleanUrl = (u) => String(u || "").slice(0, 160);
   cdp.on("Network.requestWillBeSent", (e) => {
     const p = e.params ?? e;
@@ -4107,47 +4461,47 @@ function attachTabEvents(tab, cdp) {
       resourceType: p.type,
       ts: Date.now()
     };
-    tab.net.requests.set(req.id, req);
-    tab.net.order.push(req);
-    tab.net.lastActivityAt = Date.now();
-    if (tab.net.order.length > NET_MAX) {
-      const old = tab.net.order.splice(0, tab.net.order.length - NET_MAX);
+    tab2.net.requests.set(req.id, req);
+    tab2.net.order.push(req);
+    tab2.net.lastActivityAt = Date.now();
+    if (tab2.net.order.length > NET_MAX) {
+      const old = tab2.net.order.splice(0, tab2.net.order.length - NET_MAX);
       for (const o of old)
-        if (tab.net.requests.get(o.id) === o)
-          tab.net.requests.delete(o.id);
+        if (tab2.net.requests.get(o.id) === o)
+          tab2.net.requests.delete(o.id);
     }
-    if (tab.net.blocked.some((pat) => req.url.includes(pat))) {
+    if (tab2.net.blocked.some((pat) => req.url.includes(pat))) {
       j.push("network", `blocked ${req.method} ${req.url}`);
     }
   });
   cdp.on("Network.responseReceived", (e) => {
     const p = e.params ?? e;
-    const req = tab.net.requests.get(String(p.requestId ?? ""));
+    const req = tab2.net.requests.get(String(p.requestId ?? ""));
     if (!req)
       return;
     req.status = Number(p.response?.status ?? 0);
     req.resourceType = req.resourceType ?? p.type;
-    tab.net.lastActivityAt = Date.now();
+    tab2.net.lastActivityAt = Date.now();
     if (req.status >= 400)
       j.push("network", `HTTP ${req.status} ${req.method} ${req.url}`);
   });
   cdp.on("Network.loadingFailed", (e) => {
     const p = e.params ?? e;
-    const req = tab.net.requests.get(String(p.requestId ?? ""));
+    const req = tab2.net.requests.get(String(p.requestId ?? ""));
     if (!req)
       return;
     req.failed = true;
     req.error = String(p.errorText ?? "failed");
-    tab.net.lastActivityAt = Date.now();
+    tab2.net.lastActivityAt = Date.now();
     if (req.error === "Failed")
       j.push("network", `failed ${req.method} ${req.url} (${req.error})`);
   });
   cdp.on("Network.loadingFinished", (e) => {
     const p = e.params ?? e;
-    const req = tab.net.requests.get(String(p.requestId ?? ""));
+    const req = tab2.net.requests.get(String(p.requestId ?? ""));
     if (req)
       req.finished = true;
-    tab.net.lastActivityAt = Date.now();
+    tab2.net.lastActivityAt = Date.now();
   });
   cdp.on("Page.frameNavigated", (e) => {
     const p = e.params ?? e;
@@ -4155,7 +4509,7 @@ function attachTabEvents(tab, cdp) {
     if (frame.parentId)
       return;
     j.push("navigate", `→ ${cleanUrl(frame.url)}`);
-    tab.onNavigate?.();
+    tab2.onNavigate?.();
   });
   cdp.on("Page.navigatedWithinDocument", (e) => {
     const p = e.params ?? e;
@@ -4189,7 +4543,7 @@ function attachTabEvents(tab, cdp) {
   cdp.on("Fetch.requestPaused", async (e) => {
     const p = e.params ?? e;
     const url = String(p.request?.url ?? "");
-    if (tab.net.blocked.some((pat) => url.includes(pat))) {
+    if (tab2.net.blocked.some((pat) => url.includes(pat))) {
       try {
         await cdp.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" });
       } catch {}
@@ -4339,11 +4693,11 @@ var init_policy = __esm(() => {
 // packages/daemon/src/trace.ts
 import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
 import { join as join4 } from "node:path";
-function tracePath(sessionId) {
+function tracePath(sessionId2) {
   const dir = join4(paths().data, "traces");
   if (!existsSync4(dir))
     mkdirSync3(dir, { recursive: true });
-  const safe = sessionId.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) || "default";
+  const safe = sessionId2.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) || "default";
   return join4(dir, `${safe}.jsonl`);
 }
 function redact(value, depth = 0) {
@@ -4393,8 +4747,8 @@ function appendTrace(entry) {
 `, "utf8");
   } catch {}
 }
-function traceInfo(sessionId) {
-  const p = tracePath(sessionId);
+function traceInfo(sessionId2) {
+  const p = tracePath(sessionId2);
   let entries = 0;
   let bytes = 0;
   try {
@@ -4406,8 +4760,8 @@ function traceInfo(sessionId) {
   } catch {}
   return { path: p, entries, bytes };
 }
-function readTraceTail(sessionId, n = 20) {
-  const p = tracePath(sessionId);
+function readTraceTail(sessionId2, n = 20) {
+  const p = tracePath(sessionId2);
   try {
     if (!existsSync4(p))
       return [];
@@ -4594,10 +4948,10 @@ function playwright() {
   add(paths().root);
   add(process.env.AIB_HOME || paths().data);
   add(join3(paths().root, "packages", "daemon"));
-  for (const c of candidates) {
+  for (const c2 of candidates) {
     try {
-      if (existsSync3(c)) {
-        pw = require2(c);
+      if (existsSync3(c2)) {
+        pw = require2(c2);
         return pw;
       }
     } catch {}
@@ -4633,8 +4987,8 @@ class Kernel {
   savedEnv;
   generation = 0;
   onDisconnected;
-  constructor(opts) {
-    this.opts = opts;
+  constructor(opts2) {
+    this.opts = opts2;
     this.resolution = resolveKernel();
   }
   buildArgs() {
@@ -4842,6 +5196,7 @@ init_paths();
 init_snapshot();
 init_inject();
 import { join as join5 } from "node:path";
+import { existsSync as existsSyncImpl, unlinkSync as unlinkSyncImpl } from "node:fs";
 
 // packages/daemon/src/read/extract.ts
 var EXTRACT_TEXT_FN = String.raw`(sel) => {
@@ -4995,7 +5350,7 @@ function formatTables(tables) {
     const lines = [];
     lines.push(`## 表格 ${i + 1}${t.caption ? "：" + t.caption : ""}（${t.rows.length} 行）`);
     for (const row of t.rows)
-      lines.push("| " + row.map((c) => c.replace(/\|/g, "|")).join(" | ") + " |");
+      lines.push("| " + row.map((c2) => c2.replace(/\|/g, "|")).join(" | ") + " |");
     parts.push(lines.join(`
 `));
   });
@@ -5029,14 +5384,22 @@ function truncateBytes(text, budget) {
   return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
 }
 var SHOT_FIND_DECL = FIND_BY_INDEX_FN.trim().replace(/^\(idx\)\s*=>/, "function(idx)");
-async function annotateSnapshot(tab) {
-  const snap = tab.snapshot;
+async function annotateSnapshot(tab2) {
+  const snap = tab2.snapshot;
   if (!snap)
     return async () => {};
   const mainFrameId = snap.frames?.find((f) => f.depth === 0)?.frameId;
-  const items = [...snap.refs.values()].filter((e) => e.rect && e.frameId === mainFrameId && e.rect.w > 0 && e.rect.h > 0).slice(0, 200).map((e) => ({ ref: e.ref, x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h }));
-  try {
-    await tab.page.evaluate((items) => {
+  const mainItems = [...snap.refs.values()].filter((e) => e.rect && e.frameId === mainFrameId && e.rect.w > 0 && e.rect.h > 0).slice(0, 200).map((e) => ({ ref: e.ref, x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h }));
+  const oopifByKey = new Map;
+  for (const e of snap.refs.values()) {
+    if (!e.frameKey || !e.rect || !(e.rect.w > 0))
+      continue;
+    const arr = oopifByKey.get(e.frameKey) ?? [];
+    arr.push({ ref: e.ref, x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h });
+    oopifByKey.set(e.frameKey, arr);
+  }
+  const drawIn = async (evalFn, items) => {
+    await evalFn((items) => {
       const old = document.getElementById("__aib_ann");
       if (old)
         old.remove();
@@ -5054,130 +5417,262 @@ async function annotateSnapshot(tab) {
       }
       document.documentElement.appendChild(root);
     }, items);
+  };
+  try {
+    if (mainItems.length)
+      await drawIn(tab2.page.evaluate.bind(tab2.page), mainItems);
+  } catch {}
+  const cleaned = [];
+  try {
+    await Promise.resolve().then(() => init_oopif());
+    for (const f of tab2.page.frames()) {
+      if (f === tab2.page.mainFrame())
+        continue;
+      const items = oopifByKey.get(frameKey(f));
+      if (!items?.length)
+        continue;
+      await drawIn(f.evaluate.bind(f), items).catch(() => {});
+      cleaned.push(async () => {
+        try {
+          await f.evaluate(() => {
+            const el = document.getElementById("__aib_ann");
+            if (el)
+              el.remove();
+          });
+        } catch {}
+      });
+    }
   } catch {}
   return async () => {
     try {
-      await tab.page.evaluate(() => {
+      await tab2.page.evaluate(() => {
         const el = document.getElementById("__aib_ann");
         if (el)
           el.remove();
       });
     } catch {}
+    for (const c2 of cleaned)
+      await c2().catch(() => {});
   };
 }
 function installSessionExt(SessionManager) {
   const proto = SessionManager.prototype;
-  proto.read = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    const mode = opts.mode ?? "text";
-    const frameId = (await tab.cdp.send("Page.getFrameTree")).frameTree.frame.id;
-    const world = (await tab.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib-read" })).executionContextId;
+  proto.read = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const mode = opts2.mode ?? "text";
+    const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+    const world = (await tab2.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib-read" })).executionContextId;
     let value = "";
     if (mode === "links") {
-      const r = await tab.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_LINKS_FN})()`, returnByValue: true });
+      const r = await tab2.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_LINKS_FN})()`, returnByValue: true });
       const links = r.result?.value ?? [];
       value = links.map((l) => `- ${l.text} → ${l.href}${l.target === "_blank" ? " [new]" : ""}`).join(`
 `);
     } else if (mode === "articles") {
-      const r = await tab.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_ARTICLES_FN})()`, returnByValue: true });
+      const r = await tab2.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_ARTICLES_FN})()`, returnByValue: true });
       const items = r.result?.value ?? [];
       value = items.map((x) => x.tag.startsWith("h") ? `
 ## ${x.text}` : x.text).join(`
 `).trim();
     } else if (mode === "tables") {
-      const r = await tab.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_TABLES_FN})()`, returnByValue: true });
+      const r = await tab2.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_TABLES_FN})()`, returnByValue: true });
       value = formatTables(r.result?.value ?? []);
-    } else if (opts.ref) {
+    } else if (opts2.ref) {
       const steps = await Promise.resolve().then(() => (init_steps(), {}));
-      const { entry, worldId } = await resolveRef(tab, opts.ref);
+      const { entry, worldId } = await resolveRef(tab2, opts2.ref);
       const decl = FIND_BY_INDEX_FN.trim().replace(/^\(idx(?:,\s*gen)?\)\s*=>/, "function(idx, gen)");
-      const res = await tab.cdp.send("Runtime.callFunctionOn", {
+      const res = await tab2.cdp.send("Runtime.callFunctionOn", {
         functionDeclaration: decl,
         executionContextId: worldId,
-        arguments: [{ value: entry.idx }, { value: tab.snapshot?.gen ?? 0 }],
+        arguments: [{ value: entry.idx }, { value: tab2.snapshot?.gen ?? 0 }],
         returnByValue: false
       });
       const objectId = res?.result?.objectId;
       if (!objectId)
-        throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts.ref} 已不在页面上；请重新 snapshot`);
-      const txt = await tab.cdp.send("Runtime.callFunctionOn", {
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts2.ref} 已不在页面上；请重新 snapshot`);
+      const txt = await tab2.cdp.send("Runtime.callFunctionOn", {
         objectId,
         functionDeclaration: `function(){ return (this.innerText || this.textContent || '').trim(); }`,
         returnByValue: true
       });
       value = String(txt?.result?.value ?? "");
     } else {
-      const r = await tab.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_TEXT_FN})()`, returnByValue: true });
+      const r = await tab2.cdp.send("Runtime.evaluate", { contextId: world, expression: `(${EXTRACT_TEXT_FN})()`, returnByValue: true });
       value = String(r.result?.value ?? "");
     }
-    const { text, truncated } = truncateBytes(value, opts.budget ?? 8000);
-    s.toolCalls++;
-    return { url: tab.page.url(), text, truncated, bytes: Buffer.byteLength(text, "utf8") };
+    const { text, truncated } = truncateBytes(value, opts2.budget ?? 8000);
+    s2.toolCalls++;
+    return { url: tab2.page.url(), text, truncated, bytes: Buffer.byteLength(text, "utf8") };
   };
-  proto.find = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    const snap = tab.snapshot ?? await this.observe(s, tab, "full");
-    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: snap.sid, detail: "full" });
+  proto.find = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const snap = tab2.snapshot ?? await this.observe(s2, tab2, "full");
+    const { elements } = await collectPageModel({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, sid: snap.sid, detail: "full" }, { stamp: false });
     const idxToRef = new Map;
     for (const [ref, entry] of snap.refs)
-      idxToRef.set(entry.idx, ref);
-    const withRefs = elements.map((e, k) => ({ ...e, ref: idxToRef.get(e.i) ?? `@e${e.i + 1}` }));
-    const matches = findInElements(withRefs, opts.query, opts.limit ?? 10);
-    s.toolCalls++;
-    return { query: opts.query, matches, sid: snap.sid };
+      idxToRef.set((entry.frameKey ?? entry.frameId) + "\x00" + entry.idx, ref);
+    const withRefs = elements.map((e, k) => ({ ...e, ref: idxToRef.get((e.frameKey ?? e.frameId) + "\x00" + e.i) ?? `@e${e.i + 1}` }));
+    const matches = findInElements(withRefs, opts2.query, opts2.limit ?? 10);
+    s2.toolCalls++;
+    return { query: opts2.query, matches, sid: snap.sid };
   };
-  proto.shot = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
+  proto.shot = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
     const dir = paths().shots;
     ensureDir(dir);
-    const out = join5(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`);
+    const jpegish = typeof opts2.quality === "number";
+    const out = join5(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${jpegish ? "jpg" : "png"}`);
     let restore;
-    if (opts.annotate) {
-      restore = await annotateSnapshot(tab);
+    if (opts2.annotate) {
+      restore = await annotateSnapshot(tab2);
     }
+    let restoreGrid;
+    if (opts2.grid)
+      restoreGrid = await drawGrid(tab2);
     try {
-      return await takeShot(tab, out, opts, s);
+      return await takeShot(tab2, out, opts2, s2);
     } finally {
+      if (restoreGrid)
+        await restoreGrid().catch(() => {});
       if (restore)
         await restore().catch(() => {});
     }
   };
-  async function takeShot(tab, out, opts, s) {
-    if (opts.ref) {
+  async function takeShot(tab2, out, opts2, s2) {
+    const shotOpts = { path: out };
+    if (typeof opts2.quality === "number") {
+      shotOpts.type = "jpeg";
+      shotOpts.quality = Math.max(10, Math.min(100, Math.round(opts2.quality)));
+    }
+    let zoomClip;
+    if (opts2.zoom) {
+      const z = typeof opts2.zoom === "object" ? opts2.zoom : undefined;
+      const scale = typeof opts2.zoom === "number" ? Math.max(1, Math.min(4, opts2.zoom)) : 1;
+      const clip = z ? { x: z.x, y: z.y, width: z.w, height: z.h } : undefined;
+      if (clip)
+        zoomClip = { ...clip, scale };
+    }
+    if (opts2.ref) {
       const steps = await Promise.resolve().then(() => (init_steps(), {}));
-      const { entry, worldId } = await resolveRef(tab, opts.ref);
-      const res = await tab.cdp.send("Runtime.callFunctionOn", {
-        functionDeclaration: SHOT_FIND_DECL,
-        executionContextId: worldId,
-        arguments: [{ value: entry.idx }, { value: tab.snapshot?.gen ?? 0 }],
-        returnByValue: false
-      });
-      const objectId = res.result?.objectId;
-      const rect = await tab.cdp.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: `function(){ const r = this.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; }`,
-        returnByValue: true
-      });
-      const clip = rect.result?.value;
+      const res = await resolveRef(tab2, opts2.ref);
+      let clip;
+      if (res.oopif) {
+        const pt = await oopifPoint(res.oopif);
+        const box = await res.oopif.handle.boundingBox().catch(() => null);
+        if (!pt || !box)
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts2.ref} 不可见，无法截图`);
+        clip = { x: pt.x - box.width / 2 + (await pageScroll(tab2)).x, y: pt.y - box.height / 2 + (await pageScroll(tab2)).y, width: box.width, height: box.height };
+      } else {
+        const objectId = await getObjectId(tab2, res.entry, res.worldId);
+        const rect = await tab2.cdp.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: `function(){ const r = this.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; }`,
+          returnByValue: true
+        });
+        clip = rect.result?.value;
+      }
       if (!clip?.width)
-        throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts.ref} 不可见，无法截图`);
-      await tab.page.screenshot({ path: out, clip });
-      s.toolCalls++;
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `${opts2.ref} 不可见，无法截图`);
+      shotOpts.clip = clip;
+      await tab2.page.screenshot(shotOpts);
+      s2.toolCalls++;
       return { path: out, width: Math.round(clip.width), height: Math.round(clip.height) };
     }
-    await tab.page.screenshot({ path: out, fullPage: !!opts.fullPage });
-    const vp = tab.page.viewportSize?.() ?? { width: 0, height: 0 };
-    s.toolCalls++;
+    if (opts2.clip) {
+      const c2 = opts2.clip;
+      shotOpts.clip = { x: Number(c2.x) || 0, y: Number(c2.y) || 0, width: Math.max(1, Number(c2.w) || 1), height: Math.max(1, Number(c2.h) || 1) };
+      await tab2.page.screenshot(shotOpts);
+      s2.toolCalls++;
+      return { path: out, width: Math.round(shotOpts.clip.width), height: Math.round(shotOpts.clip.height) };
+    }
+    if (zoomClip) {
+      const b64 = await cdpScreenshot(tab2, { x: zoomClip.x, y: zoomClip.y, width: zoomClip.width, height: zoomClip.height, scale: zoomClip.scale });
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(out, Buffer.from(b64, "base64"));
+      s2.toolCalls++;
+      return { path: out, width: Math.round(zoomClip.width * zoomClip.scale), height: Math.round(zoomClip.height * zoomClip.scale) };
+    }
+    shotOpts.fullPage = !!opts2.fullPage;
+    await tab2.page.screenshot(shotOpts);
+    const vp = tab2.page.viewportSize?.() ?? { width: 0, height: 0 };
+    s2.toolCalls++;
     return { path: out, width: vp.width, height: vp.height };
+  }
+  async function pageScroll(tab2) {
+    try {
+      return await tab2.page.evaluate(() => ({ x: window.scrollX || 0, y: window.scrollY || 0 }));
+    } catch {
+      return { x: 0, y: 0 };
+    }
+  }
+  async function cdpScreenshot(tab2, clip) {
+    const r = await tab2.cdp.send("Page.captureScreenshot", { format: "png", clip });
+    return String(r?.data ?? "");
+  }
+  async function drawGrid(tab2) {
+    try {
+      await tab2.page.evaluate(() => {
+        const old = document.getElementById("__aib_grid");
+        if (old)
+          old.remove();
+        const root = document.createElement("div");
+        root.id = "__aib_grid";
+        const w = innerWidth, h = innerHeight;
+        root.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;font:10px/12px monospace;color:#fff;";
+        for (let i = 1;i < 10; i++) {
+          const v = document.createElement("div");
+          v.style.cssText = `position:absolute;left:${w * i / 10}px;top:0;width:1px;height:100%;background:rgba(255,255,255,.35)`;
+          root.appendChild(v);
+          const hl = document.createElement("div");
+          hl.textContent = String(Math.round(w * i / 10));
+          hl.style.cssText = `position:absolute;left:${w * i / 10 + 2}px;top:2px;background:rgba(0,0,0,.6);padding:0 2px`;
+          root.appendChild(hl);
+          const hz = document.createElement("div");
+          hz.style.cssText = `position:absolute;left:0;top:${h * i / 10}px;width:100%;height:1px;background:rgba(255,255,255,.35)`;
+          root.appendChild(hz);
+          const vt = document.createElement("div");
+          vt.textContent = String(Math.round(h * i / 10));
+          vt.style.cssText = `position:absolute;left:2px;top:${h * i / 10 + 2}px;background:rgba(0,0,0,.6);padding:0 2px`;
+          root.appendChild(vt);
+        }
+        document.documentElement.appendChild(root);
+      });
+    } catch {}
+    return async () => {
+      try {
+        await tab2.page.evaluate(() => {
+          const el = document.getElementById("__aib_grid");
+          if (el)
+            el.remove();
+        });
+      } catch {}
+    };
   }
   proto.wait = async function(sessionId, opts) {
     const s = await this.ensure(sessionId);
     const tab = this.tab(s, opts.tab);
     const t0 = Date.now();
     const deadline = t0 + (opts.timeoutMs ?? 1e4);
+    const urlMatch = (target, pattern) => {
+      if (!pattern)
+        return true;
+      const m = pattern.match(/^\/(.*)\/([a-z]*)$/);
+      if (m) {
+        try {
+          return new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i").test(target);
+        } catch {
+          return false;
+        }
+      }
+      if (pattern.includes("*")) {
+        const re = new RegExp("^" + pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+        return re.test(target);
+      }
+      return target === pattern || target.includes(pattern);
+    };
     while (Date.now() < deadline) {
       if (opts.for === "load") {
         const ready = await tab.page.evaluate(() => document.readyState).catch(() => "loading");
@@ -5187,8 +5682,8 @@ function installSessionExt(SessionManager) {
         await sleep2(300);
         return { ok: true, elapsedMs: Date.now() - t0 };
       } else if (opts.for === "network") {
-        const ok = await this.waitNetworkIdle(tab, 300, Math.max(200, deadline - Date.now()));
-        return { ok, elapsedMs: Date.now() - t0 };
+        const ok2 = await this.waitNetworkIdle(tab, 300, Math.max(200, deadline - Date.now()));
+        return { ok: ok2, elapsedMs: Date.now() - t0 };
       } else if (opts.for === "text") {
         const has = await tab.page.evaluate((t) => (document.body?.innerText ?? "").includes(t), opts.text ?? "").catch(() => false);
         if (has)
@@ -5198,103 +5693,147 @@ function installSessionExt(SessionManager) {
         const exists = !!tab.snapshot?.refs.get(opts.ref ?? "");
         if (opts.for === "ref" ? exists : !exists)
           return { ok: true, elapsedMs: Date.now() - t0 };
+      } else if (opts.for === "selector") {
+        const sel = String(opts.selector ?? "");
+        if (!sel)
+          throw new BrowserError(ErrorCodes.BAD_PARAMS, "wait selector 需要 selector 参数");
+        const ok2 = await tab.page.evaluate((s2) => {
+          try {
+            return !!document.querySelector(s2);
+          } catch {
+            return false;
+          }
+        }, sel).catch(() => false);
+        if (ok2)
+          return { ok: true, elapsedMs: Date.now() - t0 };
+      } else if (opts.for === "url") {
+        const cur = tab.page.url();
+        if (urlMatch(cur, String(opts.url ?? "")))
+          return { ok: true, elapsedMs: Date.now() - t0, url: cur };
+      } else if (opts.for === "js") {
+        const code = String(opts.js ?? "");
+        if (!code)
+          throw new BrowserError(ErrorCodes.BAD_PARAMS, "wait js 需要 js 参数（表达式）");
+        const ok = await tab.page.evaluate((c) => {
+          try {
+            return !!eval(c);
+          } catch {
+            return false;
+          }
+        }, code).catch(() => false);
+        if (ok)
+          return { ok: true, elapsedMs: Date.now() - t0 };
+      } else if (opts.for === "response") {
+        const pat = String(opts.url ?? "");
+        let hit;
+        for (const r of tab.net.order) {
+          if (!urlMatch(r.url, pat))
+            continue;
+          if (opts.status !== undefined && r.status !== opts.status)
+            continue;
+          if (opts.minStatus !== undefined && !(typeof r.status === "number" && r.status >= opts.minStatus))
+            continue;
+          hit = r;
+        }
+        if (hit)
+          return { ok: true, elapsedMs: Date.now() - t0, url: hit.url, status: hit.status ?? 0 };
       }
       await sleep2(150);
     }
     return { ok: false, elapsedMs: Date.now() - t0 };
   };
-  proto.evalPage = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    if (!opts.approved) {
+  proto.evalPage = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    if (!opts2.approved) {
       await Promise.resolve().then(() => init_policy());
-      const hit = checkSensitive({ type: "eval", code: opts.code });
+      const hit = checkSensitive({ type: "eval", code: opts2.code });
       if (hit) {
-        const r = await this.requestConfirm(s, hit, 0, { type: "eval", code: opts.code });
+        const r = await this.requestConfirm(s2, hit, 0, { type: "eval", code: opts2.code });
         if (!r.approved) {
-          tab.journal.push("action", `confirm denied: eval ${String(opts.code).slice(0, 40)}`);
+          tab2.journal.push("action", `confirm denied: eval ${String(opts2.code).slice(0, 40)}`);
           return { status: "needs_confirmation", confirm: r.confirm ?? { requestId: "", stepIndex: 0, type: "eval", summary: hit.summary, rule: hit.rule, remembered: r.auto } };
         }
-        tab.journal.push("action", "confirm approved: eval");
+        tab2.journal.push("action", "confirm approved: eval");
       }
     }
-    const res = await tab.cdp.send("Runtime.evaluate", { expression: opts.code, returnByValue: true, userGesture: true, awaitPromise: true });
+    const res = await tab2.cdp.send("Runtime.evaluate", { expression: opts2.code, returnByValue: true, userGesture: true, awaitPromise: true });
     if (res.exceptionDetails) {
       throw new BrowserError(ErrorCodes.INTERNAL, `页面脚本异常：${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
     }
     let v = res.result?.value;
     if (typeof v === "string" && v.length > 4000)
       v = v.slice(0, 4000) + "…(截断)";
-    s.toolCalls++;
+    s2.toolCalls++;
     return { value: v };
   };
-  proto.net = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    const op = opts.op ?? "list";
+  proto.net = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const op = opts2.op ?? "list";
     if (op === "block" || op === "unblock" || op === "clear") {
-      if ((op === "block" || op === "unblock") && !opts.pattern)
+      if ((op === "block" || op === "unblock") && !opts2.pattern)
         throw new BrowserError(ErrorCodes.BAD_PARAMS, "需要 pattern（URL 子串）");
       await Promise.resolve();
-      await setBlockPattern(tab.cdp, tab.net, op, opts.pattern);
-      s.toolCalls++;
-      return { text: `拦截规则：${tab.net.blocked.length ? tab.net.blocked.join(", ") : "（无）"}` };
+      await setBlockPattern(tab2.cdp, tab2.net, op, opts2.pattern);
+      s2.toolCalls++;
+      return { text: `拦截规则：${tab2.net.blocked.length ? tab2.net.blocked.join(", ") : "（无）"}` };
     }
-    s.toolCalls++;
+    s2.toolCalls++;
     await Promise.resolve();
-    return { text: formatNet(tab.net, opts.limit ?? 30) };
+    return { text: formatNet(tab2.net, opts2.limit ?? 30) };
   };
-  proto.events = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    const since = opts.since ?? 0;
-    const { items, total } = tab.journal.since(since, opts.limit ?? 20, opts.kinds);
-    const cursor = items.length ? items[items.length - 1].seq : Math.max(since, tab.journal.cursor);
-    s.toolCalls++;
+  proto.events = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const since = opts2.since ?? 0;
+    const { items, total } = tab2.journal.since(since, opts2.limit ?? 20, opts2.kinds);
+    const cursor = items.length ? items[items.length - 1].seq : Math.max(since, tab2.journal.cursor);
+    s2.toolCalls++;
     const lines = items.map((e) => `#${e.seq} [${e.kind}] ${e.text}`);
     if (total > items.length)
       lines.push(`… 还有 ${total - items.length} 条，用 since=${cursor} 继续`);
     return { text: lines.join(`
 `) || "（没有新事件）", cursor };
   };
-  proto.trace = async function(sessionId) {
+  proto.trace = async function(sessionId2) {
     await Promise.resolve().then(() => init_trace());
-    return traceInfo(sessionId);
+    return traceInfo(sessionId2);
   };
-  proto.screencastStart = async function(sessionId, tabId) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, tabId);
-    await tab.screencastCtl.ensureStarted();
-    return tab;
+  proto.screencastStart = async function(sessionId2, tabId) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, tabId);
+    await tab2.screencastCtl.ensureStarted();
+    return tab2;
   };
-  proto.screencastStop = async function(sessionId, tabId) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, tabId);
-    tab.screencast.refCount = 0;
-    await tab.screencastCtl.release();
-    return tab;
+  proto.screencastStop = async function(sessionId2, tabId) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, tabId);
+    tab2.screencast.refCount = 0;
+    await tab2.screencastCtl.release();
+    return tab2;
   };
-  proto.screencastFrame = function(sessionId, tabId) {
-    const s = this.sessions.get(sessionId);
-    if (!s)
+  proto.screencastFrame = function(sessionId2, tabId) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
       return { frame: null, absent: true };
-    let tab;
+    let tab2;
     try {
-      tab = this.tab(s, tabId);
+      tab2 = this.tab(s2, tabId);
     } catch {
       return { frame: null, absent: true };
     }
-    if (tab.screencast)
-      tab.screencast.lastPollAt = Date.now();
-    const f = tab.screencast.frame;
-    return f ? { frame: f, active: tab.screencast.active, seq: tab.screencast.seq, lastError: tab.screencast.lastError } : { frame: null, active: tab.screencast.active, seq: tab.screencast.seq, lastError: tab.screencast.lastError };
+    if (tab2.screencast)
+      tab2.screencast.lastPollAt = Date.now();
+    const f = tab2.screencast.frame;
+    return f ? { frame: f, active: tab2.screencast.active, seq: tab2.screencast.seq, lastError: tab2.screencast.lastError } : { frame: null, active: tab2.screencast.active, seq: tab2.screencast.seq, lastError: tab2.screencast.lastError };
   };
-  proto.timeline = function(sessionId, since = 0, limit = 50) {
-    const s = this.sessions.get(sessionId);
-    if (!s)
+  proto.timeline = function(sessionId2, since = 0, limit = 50) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
       return { items: [], cursor: since };
     const items = [];
-    for (const t of s.tabs) {
+    for (const t of s2.tabs) {
       for (const e of t.journal.entries) {
         if (e.seq > since && (e.kind === "action" || e.kind === "navigate" || e.kind === "dialog" || e.kind === "download" || e.kind === "exception" || e.kind === "console" || e.kind === "human")) {
           items.push({ seq: e.seq, ts: e.ts, kind: e.kind, text: e.text, tab: t.id });
@@ -5306,69 +5845,72 @@ function installSessionExt(SessionManager) {
     const cursor = cut.length ? cut[cut.length - 1].seq : since;
     return { items: cut, cursor };
   };
-  proto.panelState = function(sessionId) {
-    if (!sessionId) {
+  proto.panelState = function(sessionId2) {
+    if (!sessionId2) {
       let best;
       for (const x of this.sessions.values())
         if (!best || x.lastUsedAt > best.lastUsedAt)
           best = x;
       if (!best)
         return { exists: false };
-      sessionId = best.sessionId;
+      sessionId2 = best.sessionId;
     }
-    const s = this.sessions.get(sessionId);
-    if (!s)
-      return { exists: false };
-    const active = s.activeTab;
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2) {
+      const restorable = !!this.hasSavedSession(sessionId2);
+      return restorable ? { exists: false, restorable: true, sessionId: sessionId2 } : { exists: false };
+    }
+    const active = s2.activeTab;
     let viewport = { width: 1280, height: 800 };
     try {
       const vp = active?.page?.viewportSize?.();
       if (vp && vp.width > 0 && vp.height > 0)
         viewport = { width: vp.width, height: vp.height };
     } catch {}
-    const tabs = s.tabs.map((t) => ({
+    const tabs = s2.tabs.map((t) => ({
       id: t.id,
       url: t.page.url(),
       title: t.page._lastTitle ?? "",
-      active: t === s.activeTab,
+      active: t === s2.activeTab,
       screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height, lastError: t.screencast.lastError }
     }));
-    const timeline = this.timeline(sessionId, 0, 30).items;
-    const pendingConfirms = [...s.pendingConfirms.values()].map((c) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt }));
+    const timeline = this.timeline(sessionId2, 0, 30).items;
+    const pendingConfirms = [...s2.pendingConfirms.values()].map((c2) => ({ requestId: c2.requestId, summary: c2.summary, rule: c2.rule, stepIndex: c2.stepIndex, createdAt: c2.createdAt }));
     let status = "idle";
-    if (s.paused)
-      status = s.handoff ? "handoff" : "paused";
+    if (s2.paused)
+      status = s2.handoff ? "handoff" : "paused";
     else if (pendingConfirms.length)
       status = "confirm";
     else if (!tabs.length)
       status = "no-tabs";
     return {
       exists: true,
-      sessionId,
-      paused: s.paused,
-      toolCalls: s.toolCalls,
-      humanActions: s.humanActions ?? 0,
-      activeTab: s.activeTab?.id,
+      sessionId: sessionId2,
+      paused: s2.paused,
+      toolCalls: s2.toolCalls,
+      humanActions: s2.humanActions ?? 0,
+      activeTab: s2.activeTab?.id,
       tabs,
       viewport,
       screencast: active ? { active: active.screencast.active, seq: active.screencast.seq, lastError: active.screencast.lastError, ts: active.screencast.frame?.ts } : { active: false, seq: 0 },
       status,
-      handoff: s.handoff ? { requestId: s.handoff.requestId, reason: s.handoff.reason, note: s.handoff.note, createdAt: s.handoff.createdAt, deadlineAt: s.handoff.deadlineAt } : null,
+      handoff: s2.handoff ? { requestId: s2.handoff.requestId, reason: s2.handoff.reason, note: s2.handoff.note, createdAt: s2.handoff.createdAt, deadlineAt: s2.handoff.deadlineAt } : null,
       pendingConfirms,
-      policy: s.policy,
+      policy: s2.policy,
       timeline,
-      lastClosedAt: s.lastClosedAt,
+      lastClosedAt: s2.lastClosedAt,
       kernelRestarts: this.kernelRestarts ?? 0,
-      lastKernelDrop: this.lastKernelDrop ?? null
+      lastKernelDrop: this.lastKernelDrop ?? null,
+      restorable: !!this.hasSavedSession(sessionId2)
     };
   };
-  proto.input = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
+  proto.input = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
     const MODS = { alt: 1, ctrl: 2, meta: 4, shift: 8 };
     const mask = (m) => (Array.isArray(m) ? m : []).reduce((a, k) => a | (MODS[k] ?? 0), 0);
     const BTN = { none: 0, left: 1, middle: 2, right: 3, back: 4, forward: 5 };
-    const events = Array.isArray(opts.events) ? opts.events.slice(0, 200) : [];
+    const events = Array.isArray(opts2.events) ? opts2.events.slice(0, 200) : [];
     let handled = 0;
     for (const ev of events) {
       if (!ev || typeof ev !== "object")
@@ -5377,7 +5919,7 @@ function installSessionExt(SessionManager) {
         const x = Math.max(0, Number(ev.x) || 0), y = Math.max(0, Number(ev.y) || 0);
         const button = String(ev.button ?? "left");
         const buttons = Number(ev.buttons ?? 0);
-        await tab.cdp.send("Input.dispatchMouseEvent", {
+        await tab2.cdp.send("Input.dispatchMouseEvent", {
           type: ev.action === "move" ? "mouseMoved" : ev.action === "up" ? "mouseReleased" : ev.action === "wheel" ? "mouseWheel" : "mousePressed",
           x,
           y,
@@ -5391,12 +5933,12 @@ function installSessionExt(SessionManager) {
       } else if (ev.type === "key") {
         const down = ev.action !== "up";
         const keyCode = String(ev.key ?? "");
-        const code = String(ev.code ?? "");
+        const code2 = String(ev.code ?? "");
         const vk = Number(ev.windowsVirtualKeyCode ?? ev.vk ?? 0) || keyToVk(keyCode);
-        await tab.cdp.send("Input.dispatchKeyEvent", {
+        await tab2.cdp.send("Input.dispatchKeyEvent", {
           type: down ? "keyDown" : "keyUp",
           key: keyCode,
-          code,
+          code: code2,
           windowsVirtualKeyCode: vk,
           nativeVirtualKeyCode: vk,
           text: down && ev.text ? String(ev.text) : undefined,
@@ -5410,47 +5952,47 @@ function installSessionExt(SessionManager) {
       } else if (ev.type === "text") {
         const text = String(ev.text ?? "");
         if (text) {
-          await tab.cdp.send("Input.insertText", { text });
+          await tab2.cdp.send("Input.insertText", { text });
           handled++;
         }
       }
     }
-    s.humanActions = (s.humanActions ?? 0) + handled;
+    s2.humanActions = (s2.humanActions ?? 0) + handled;
     if (handled)
-      tab.journal.push("human", summarizeHumanInput(events));
-    this.pushEvent?.({ event: "page.human", params: { sessionId, tab: tab.id, count: handled, ts: Date.now() } });
+      tab2.journal.push("human", summarizeHumanInput(events));
+    this.pushEvent?.({ event: "page.human", params: { sessionId: sessionId2, tab: tab2.id, count: handled, ts: Date.now() } });
     return { ok: true, handled };
   };
-  proto.nav = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    const before = tab.page.url();
-    if (opts.op === "goto") {
-      const url = normalizePanelUrl(String(opts.url ?? ""));
+  proto.nav = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const before = tab2.page.url();
+    if (opts2.op === "goto") {
+      const url = normalizePanelUrl(String(opts2.url ?? ""));
       assertHttpUrl(url);
-      await tab.page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
-    } else if (opts.op === "back")
-      await tab.page.goBack({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => null);
-    else if (opts.op === "forward")
-      await tab.page.goForward({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => null);
+      await tab2.page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+    } else if (opts2.op === "back")
+      await tab2.page.goBack({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => null);
+    else if (opts2.op === "forward")
+      await tab2.page.goForward({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => null);
     else
-      await tab.page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => null);
-    const after = tab.page.url();
-    tab.journal.push("human", `human: 导航 ${before} → ${after}`);
-    s.humanActions = (s.humanActions ?? 0) + 1;
-    tab.snapshot = undefined;
-    return { ok: true, url: after, title: await tab.page.title().catch(() => "") };
+      await tab2.page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => null);
+    const after = tab2.page.url();
+    tab2.journal.push("human", `human: 导航 ${before} → ${after}`);
+    s2.humanActions = (s2.humanActions ?? 0) + 1;
+    tab2.snapshot = undefined;
+    return { ok: true, url: after, title: await tab2.page.title().catch(() => "") };
   };
-  proto.handoff = async function(sessionId, opts) {
-    const s = await this.ensure(sessionId);
-    const reason = String(opts.reason ?? "需要你接管浏览器").slice(0, 300);
-    const note = String(opts.note ?? "").slice(0, 1000);
-    if (s.handoff)
-      this.settleHandoff(s, { resumed: false, timedOut: true });
+  proto.handoff = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const reason = String(opts2.reason ?? "需要你接管浏览器").slice(0, 300);
+    const note = String(opts2.note ?? "").slice(0, 1000);
+    if (s2.handoff)
+      this.settleHandoff(s2, { resumed: false, timedOut: true });
     const requestId = Math.random().toString(36).slice(2, 10);
-    const timeoutMs = Math.max(500, Math.min(Number(opts.timeoutMs ?? 300000) || 300000, 3600000));
-    s.paused = true;
-    this.pushEvent?.({ event: "session.state", params: { sessionId, paused: true } });
+    const timeoutMs = Math.max(500, Math.min(Number(opts2.timeoutMs ?? 300000) || 300000, 3600000));
+    s2.paused = true;
+    this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: true } });
     const result = await new Promise((resolve) => {
       const h = {
         requestId,
@@ -5461,58 +6003,213 @@ function installSessionExt(SessionManager) {
         resolve
       };
       h.timer = setTimeout(() => {
-        this.settleHandoff(s, { resumed: false, timedOut: true });
+        this.settleHandoff(s2, { resumed: false, timedOut: true });
       }, timeoutMs);
-      s.handoff = h;
-      this.pushEvent?.({ event: "session.handoff", params: { sessionId, requestId, reason, note, deadlineAt: h.deadlineAt } });
+      s2.handoff = h;
+      this.pushEvent?.({ event: "session.handoff", params: { sessionId: sessionId2, requestId, reason, note, deadlineAt: h.deadlineAt } });
     });
-    s.paused = false;
+    s2.paused = false;
     if (result.resumed)
-      s.resumeNote = { note: result.note ?? "", elapsedMs: result.elapsedMs, ts: Date.now() };
-    this.pushEvent?.({ event: "session.state", params: { sessionId, paused: false } });
+      s2.resumeNote = { note: result.note ?? "", elapsedMs: result.elapsedMs, ts: Date.now() };
+    this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: false } });
     if (result.note)
       return { ...result, note: result.note };
     return result;
   };
-  proto.consumeResumeNote = function(sessionId) {
-    const s = this.sessions.get(sessionId);
-    const n = s?.resumeNote;
-    if (s)
-      s.resumeNote = undefined;
+  proto.consumeResumeNote = function(sessionId2) {
+    const s2 = this.sessions.get(sessionId2);
+    const n = s2?.resumeNote;
+    if (s2)
+      s2.resumeNote = undefined;
     return n ?? null;
   };
-  proto.downloads = function(sessionId, limit = 30) {
-    const s = this.sessions.get(sessionId);
-    if (!s)
+  function sessionFile(sessionId2) {
+    const dir = ensureDir(paths().sessions);
+    const safe = sessionId2.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) || "default";
+    return join5(dir, safe + ".json");
+  }
+  proto.saveSession = async function(sessionId2) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
+      return { saved: false, reason: "no-session" };
+    try {
+      const state = await s2.context.storageState();
+      const tabs = s2.tabs.map((t) => ({ url: t.page.url(), title: t.lastTitle ?? t.page._lastTitle ?? "" }));
+      const rec = {
+        version: 1,
+        sessionId: sessionId2,
+        savedAt: Date.now(),
+        cookies: state.cookies ?? [],
+        origins: state.origins ?? [],
+        tabs,
+        activeTab: Math.max(0, s2.tabs.indexOf(s2.activeTab)),
+        paused: s2.paused,
+        policy: s2.policy
+      };
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(sessionFile(sessionId2), JSON.stringify(rec), "utf8");
+      return { saved: true, file: sessionFile(sessionId2), cookies: rec.cookies.length, origins: rec.origins.length, tabs: tabs.length };
+    } catch (e) {
+      return { saved: false, error: String(e?.message ?? e) };
+    }
+  };
+  proto.restoreSession = async function(sessionId2) {
+    const f = sessionFile(sessionId2);
+    const { existsSync, readFileSync } = await import("node:fs");
+    if (!existsSync(f))
+      return { restored: false, reason: "no-save" };
+    let rec;
+    try {
+      rec = JSON.parse(readFileSync(f, "utf8"));
+    } catch (e) {
+      return { restored: false, reason: "bad-file", error: String(e?.message ?? e) };
+    }
+    if (this.sessions.has(sessionId2))
+      this.close(sessionId2).catch(() => {});
+    const s2 = await this.ensure(sessionId2);
+    try {
+      if (Array.isArray(rec.cookies) && rec.cookies.length) {
+        const cookies = rec.cookies.map((c2) => ({ ...c2, sameSite: c2.sameSite === "Lax" || c2.sameSite === "Strict" || c2.sameSite === "None" ? c2.sameSite : "Lax" }));
+        await s2.context.addCookies(cookies);
+      }
+    } catch {}
+    const tabs = (Array.isArray(rec.tabs) ? rec.tabs : []).filter((t) => /^https?:/i.test(String(t.url || ""))).slice(0, 20);
+    const urls = [];
+    for (const t of tabs) {
+      try {
+        const tab2 = await this.newTab(s2, String(t.url));
+        urls.push(tab2.page.url());
+      } catch {}
+    }
+    try {
+      for (const o of rec.origins ?? []) {
+        const items = Array.isArray(o.localStorage) ? o.localStorage : [];
+        if (!items.length)
+          continue;
+        const tab2 = s2.tabs.find((t) => {
+          try {
+            return new URL(t.page.url()).origin === o.origin;
+          } catch {
+            return false;
+          }
+        });
+        if (!tab2)
+          continue;
+        await tab2.page.evaluate((arr) => {
+          for (const it of arr) {
+            try {
+              localStorage.setItem(it.name, it.value);
+            } catch {}
+          }
+        }, items).catch(() => {});
+      }
+    } catch {}
+    if (typeof rec.paused === "boolean")
+      s2.paused = rec.paused;
+    if (rec.policy && typeof rec.policy === "object")
+      s2.policy = { ...s2.policy, ...rec.policy };
+    if (typeof rec.activeTab === "number" && s2.tabs[rec.activeTab])
+      s2.activeTab = s2.tabs[rec.activeTab];
+    this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: s2.paused, restored: true, tabs: s2.tabs.length } });
+    return { restored: true, tabs: s2.tabs.length, urls, cookies: (rec.cookies ?? []).length };
+  };
+  proto.forgetSession = function(sessionId2) {
+    const f = sessionFile(sessionId2);
+    const existsSync = existsSyncImpl;
+    if (!existsSync(f))
+      return { forgotten: false, reason: "no-save" };
+    const unlinkSync = unlinkSyncImpl;
+    try {
+      unlinkSync(f);
+      return { forgotten: true, file: f };
+    } catch (e) {
+      return { forgotten: false, error: String(e?.message ?? e) };
+    }
+  };
+  proto.hasSavedSession = function(sessionId2) {
+    const f = sessionFile(sessionId2);
+    return existsSyncImpl(f);
+  };
+  proto.downloads = function(sessionId2, limit = 30) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
       return { items: [], total: 0 };
-    const items = [...s.downloads ?? []].slice(-limit).reverse();
-    return { items, total: s.downloads?.length ?? 0 };
+    const items = [...s2.downloads ?? []].slice(-limit).reverse();
+    return { items, total: s2.downloads?.length ?? 0 };
   };
   proto.sessionsList = function() {
     const out = [];
-    for (const s of this.sessions.values()) {
+    for (const s2 of this.sessions.values()) {
       let url = "", title = "";
       try {
-        url = s.activeTab?.page.url() ?? "";
-        title = s.activeTab?.page?._lastTitle ?? "";
+        url = s2.activeTab?.page.url() ?? "";
+        title = s2.activeTab?.page?._lastTitle ?? "";
       } catch {}
       out.push({
-        sessionId: s.sessionId,
-        paused: s.paused,
-        tabs: s.tabs.length,
-        activeTab: s.activeTab?.id,
+        sessionId: s2.sessionId,
+        paused: s2.paused,
+        tabs: s2.tabs.length,
+        activeTab: s2.activeTab?.id,
         url,
         title,
-        toolCalls: s.toolCalls,
-        humanActions: s.humanActions ?? 0,
-        lastUsedAt: s.lastUsedAt,
-        createdAt: s.createdAt,
-        handoff: s.handoff ? { reason: s.handoff.reason } : null,
-        pendingConfirms: s.pendingConfirms.size
+        toolCalls: s2.toolCalls,
+        humanActions: s2.humanActions ?? 0,
+        lastUsedAt: s2.lastUsedAt,
+        createdAt: s2.createdAt,
+        handoff: s2.handoff ? { reason: s2.handoff.reason } : null,
+        pendingConfirms: s2.pendingConfirms.size
       });
     }
     out.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
     return { sessions: out, kernelRestarts: this.kernelRestarts ?? 0, active: this.sessions.size };
+  };
+  proto.inspect = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const sel = opts2.selector || opts2.ref || "";
+    if (!sel)
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "需要 ref（@eN）或 selector");
+    let r;
+    const src = inspectElementInPage.toString();
+    if (String(sel).startsWith("@")) {
+      const steps = await Promise.resolve().then(() => (init_steps(), {}));
+      const res = await resolveRef(tab2, sel);
+      let info = null;
+      if (res.oopif) {
+        info = await res.oopif.frame.evaluate((arg) => {
+          try {
+            const fn = (0, eval)("(" + arg.code + ")");
+            return fn(arg.el);
+          } catch {
+            return null;
+          }
+        }, { code: src, el: res.oopif.handle }).catch(() => null);
+      } else {
+        const objectId = await getObjectId(tab2, res.entry, res.worldId);
+        const rr = await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ return (${src})(this); }`, returnByValue: true });
+        info = rr?.result?.value;
+      }
+      if (!info)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `无法读取 ${sel} 的元素信息`);
+      r = { ref: sel, ...info };
+      s2.toolCalls++;
+      return r;
+    }
+    r = await tab2.page.evaluate((arg) => {
+      try {
+        const el = document.querySelector(arg.selector);
+        if (!el)
+          return null;
+        const fn = (0, eval)("(" + arg.code + ")");
+        return fn(el);
+      } catch {
+        return null;
+      }
+    }, { code: src, selector: String(sel) }).catch(() => null);
+    if (!r)
+      throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到元素：${sel}`);
+    s2.toolCalls++;
+    return { selector: sel, ...r };
   };
 }
 function summarizeHumanInput(events) {
@@ -5556,9 +6253,9 @@ function normalizePanelUrl(raw) {
 }
 function keyToVk(key) {
   if (key.length === 1) {
-    const c = key.toUpperCase().charCodeAt(0);
-    if (c >= 48 && c <= 90)
-      return c;
+    const c2 = key.toUpperCase().charCodeAt(0);
+    if (c2 >= 48 && c2 <= 90)
+      return c2;
   }
   const map = {
     Enter: 13,
@@ -5595,9 +6292,84 @@ function keyToVk(key) {
   };
   return map[key] ?? 0;
 }
+function inspectElementInPage(el) {
+  const attrs = {};
+  try {
+    for (const a of Array.from(el.attributes || []))
+      attrs[a.name] = String(a.value).slice(0, 200);
+  } catch {}
+  const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
+  const cs = getComputedStyle(el);
+  const vis = !(cs.display === "none" || cs.visibility === "hidden" || r.width <= 0 || r.height <= 0);
+  const tag = String(el.tagName || "").toLowerCase();
+  const role = el.getAttribute && el.getAttribute("role") || (tag === "button" ? "button" : tag === "a" ? "link" : tag === "input" || tag === "textarea" ? el.type === "password" ? "password" : el.type === "checkbox" ? "checkbox" : el.type === "radio" ? "radio" : "textbox" : "") || "";
+  const name = String(el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || el.innerText || el.id) || "").trim().replace(/\s+/g, " ").slice(0, 100);
+  const escAttr = (v) => String(v).replace(/"/g, "&quot;");
+  let selector = "";
+  const id = el.id || "";
+  if (id && /^[A-Za-z_][\w-]*$/.test(id) && document.querySelectorAll("#" + id).length === 1)
+    selector = "#" + id;
+  else if (attrs["data-testid"])
+    selector = '[data-testid="' + escAttr(attrs["data-testid"]) + '"]';
+  else if (attrs["data-test"])
+    selector = '[data-test="' + escAttr(attrs["data-test"]) + '"]';
+  else if (attrs.name && document.querySelectorAll(tag + '[name="' + escAttr(attrs.name) + '"]').length === 1)
+    selector = tag + '[name="' + escAttr(attrs.name) + '"]';
+  else if (attrs["aria-label"] && document.querySelectorAll('[aria-label="' + escAttr(attrs["aria-label"]) + '"]').length === 1)
+    selector = '[aria-label="' + escAttr(attrs["aria-label"]) + '"]';
+  else {
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 4 && cur !== document.body) {
+      const t = cur.tagName.toLowerCase();
+      const cls = String(cur.getAttribute && cur.getAttribute("class") || "").trim().split(/\s+/).filter((c2) => c2 && c2.length < 40 && !/\d{3,}|active|hover|focus|selected|open|show|hidden/i.test(c2)).slice(0, 1)[0];
+      let part = t + (cls ? "." + cls : "");
+      const parent = cur.parentElement;
+      if (parent) {
+        const sibs = Array.from(parent.children).filter((c2) => c2.tagName === cur.tagName);
+        if (sibs.length > 1)
+          part += ":nth-of-type(" + (sibs.indexOf(cur) + 1) + ")";
+      }
+      parts.unshift(part);
+      cur = parent;
+      depth++;
+    }
+    selector = parts.join(" > ");
+  }
+  let contextText = "";
+  try {
+    const parent = el.closest && el.closest("label, li, td, th, p, div, section, article");
+    contextText = String((parent ? parent.innerText : el.innerText) || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  } catch {}
+  const form = el.closest ? el.closest("form") : null;
+  const focused = el === document.activeElement;
+  return {
+    role,
+    name,
+    tag,
+    id,
+    className: String(attrs.class || "").slice(0, 120),
+    attributes: attrs,
+    type: attrs.type || null,
+    href: attrs.href || null,
+    rect: { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 },
+    visible: !!vis,
+    disabled: !!el.disabled,
+    required: !!el.required,
+    readonly: !!el.readOnly,
+    checked: el.type === "checkbox" || el.type === "radio" ? !!el.checked : undefined,
+    editable: !!el.isContentEditable,
+    focused: !!focused,
+    inForm: !!form,
+    inPasswordForm: !!(form && form.querySelector && form.querySelector("input[type=password]")),
+    selector,
+    context: contextText
+  };
+}
 
 // packages/daemon/src/session.ts
-class SessionManager {
+class SessionManager2 {
   sessions = new Map;
   kernel;
   pushEvent;
@@ -5611,17 +6383,17 @@ class SessionManager {
       this.lastKernelDrop = { ts: Date.now(), reason: "kernel disconnected" };
       const ids = [...this.sessions.keys()];
       for (const id of ids) {
-        const s = this.sessions.get(id);
-        if (!s)
+        const s2 = this.sessions.get(id);
+        if (!s2)
           continue;
-        for (const [rid, p] of s.pendingConfirms) {
+        for (const [rid, p] of s2.pendingConfirms) {
           try {
             p.resolve(false);
           } catch {}
-          s.pendingConfirms.delete(rid);
+          s2.pendingConfirms.delete(rid);
         }
-        this.settleHandoff(s, { resumed: false });
-        for (const t of s.tabs) {
+        this.settleHandoff(s2, { resumed: false });
+        for (const t of s2.tabs) {
           try {
             t.screencastCtl.release();
           } catch {}
@@ -5634,32 +6406,32 @@ class SessionManager {
     };
   }
   list() {
-    return [...this.sessions.values()].map((s) => this.info(s));
+    return [...this.sessions.values()].map((s2) => this.info(s2));
   }
-  info(s) {
+  info(s2) {
     return {
-      sessionId: s.sessionId,
-      tabs: s.tabs.map((t) => ({ id: t.id, url: t.page.url(), title: this.titleOf(t), active: t === s.activeTab })),
-      activeTab: s.activeTab?.id,
-      paused: s.paused,
-      createdAt: s.createdAt,
-      lastUsedAt: s.lastUsedAt,
-      toolCalls: s.toolCalls
+      sessionId: s2.sessionId,
+      tabs: s2.tabs.map((t) => ({ id: t.id, url: t.page.url(), title: this.titleOf(t), active: t === s2.activeTab })),
+      activeTab: s2.activeTab?.id,
+      paused: s2.paused,
+      createdAt: s2.createdAt,
+      lastUsedAt: s2.lastUsedAt,
+      toolCalls: s2.toolCalls
     };
   }
-  get(sessionId) {
-    return this.sessions.get(sessionId);
+  get(sessionId2) {
+    return this.sessions.get(sessionId2);
   }
-  async ensure(sessionId) {
-    const existing = this.sessions.get(sessionId);
+  async ensure(sessionId2) {
+    const existing = this.sessions.get(sessionId2);
     if (existing) {
       existing.lastUsedAt = Date.now();
       return existing;
     }
     await this.kernel.ensure();
     const context = await this.kernel.newContext();
-    const s = {
-      sessionId,
+    const s2 = {
+      sessionId: sessionId2,
       context,
       tabs: [],
       paused: false,
@@ -5672,37 +6444,37 @@ class SessionManager {
       humanActions: 0,
       downloads: []
     };
-    this.sessions.set(sessionId, s);
-    return s;
+    this.sessions.set(sessionId2, s2);
+    return s2;
   }
-  async close(sessionId) {
-    const s = this.sessions.get(sessionId);
-    if (!s)
+  async close(sessionId2) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
       return false;
-    this.sessions.delete(sessionId);
-    for (const [id, p] of s.pendingConfirms) {
+    this.sessions.delete(sessionId2);
+    for (const [id, p] of s2.pendingConfirms) {
       try {
         p.resolve(false);
       } catch {}
-      s.pendingConfirms.delete(id);
+      s2.pendingConfirms.delete(id);
     }
-    this.settleHandoff(s, { resumed: false });
-    for (const t of s.tabs) {
+    this.settleHandoff(s2, { resumed: false });
+    for (const t of s2.tabs) {
       try {
         t.screencastCtl.release();
       } catch {}
     }
-    s.lastClosedAt = Date.now();
+    s2.lastClosedAt = Date.now();
     try {
-      await s.context.close();
+      await s2.context.close();
     } catch {}
     return true;
   }
-  settleHandoff(s, r) {
-    const h = s.handoff;
+  settleHandoff(s2, r) {
+    const h = s2.handoff;
     if (!h)
       return;
-    s.handoff = undefined;
+    s2.handoff = undefined;
     if (h.timer)
       clearTimeout(h.timer);
     const elapsedMs = Date.now() - h.createdAt;
@@ -5717,35 +6489,35 @@ class SessionManager {
       return "";
     }
   }
-  async newTab(s, url) {
+  async newTab(s2, url) {
     const creating = this.__creatingPages ??= new Set;
-    const pagePromise = this.kernel.newPage(s.context);
+    const pagePromise = this.kernel.newPage(s2.context);
     const page = await pagePromise;
     creating.add(page);
     setTimeout(() => creating.delete(page), 1500);
-    return this.bindPage(s, page, url);
+    return this.bindPage(s2, page, url);
   }
-  async adoptPage(s, page) {
-    if (s.tabs.some((x) => x.page === page))
+  async adoptPage(s2, page) {
+    if (s2.tabs.some((x) => x.page === page))
       return;
     try {
       if (page.isClosed?.())
         return;
     } catch {}
     try {
-      return await this.bindPage(s, page);
+      return await this.bindPage(s2, page);
     } catch {
       return;
     }
   }
-  async bindPage(s, page, url) {
+  async bindPage(s2, page, url) {
     const cdp = await this.kernel.cdp(page);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("DOM.enable");
-    const id = `t${++s.tabCounter}`;
+    const id = `t${++s2.tabCounter}`;
     const sc = createScreencast();
-    const tab = {
+    const tab2 = {
       id,
       page,
       cdp,
@@ -5754,56 +6526,56 @@ class SessionManager {
       screencast: sc,
       screencastCtl: { acquire: async () => {}, release: async () => {}, ensureStarted: async () => {}, isActive: () => false }
     };
-    tab.screencastCtl = installScreencast(sc, cdp, (frame) => {
-      this.pushEvent?.({ event: "page.screencast", params: { sessionId: s.sessionId, tab: tab.id, data: frame.data, mime: frame.mime, ts: frame.ts, seq: frame.seq, width: frame.width, height: frame.height } });
+    tab2.screencastCtl = installScreencast(sc, cdp, (frame) => {
+      this.pushEvent?.({ event: "page.screencast", params: { sessionId: s2.sessionId, tab: tab2.id, data: frame.data, mime: frame.mime, ts: frame.ts, seq: frame.seq, width: frame.width, height: frame.height } });
     });
     page.on("close", () => {
-      tab.closedAt = Date.now();
+      tab2.closedAt = Date.now();
       sc.active = false;
       sc.frame = undefined;
       sc.refCount = 0;
-      const idx = s.tabs.indexOf(tab);
+      const idx = s2.tabs.indexOf(tab2);
       if (idx >= 0) {
-        s.tabs.splice(idx, 1);
-        if (s.activeTab === tab)
-          s.activeTab = s.tabs[s.tabs.length - 1];
-        this.pushEvent?.({ event: "session.state", params: { sessionId: s.sessionId, paused: s.paused, tabs: s.tabs.length } });
+        s2.tabs.splice(idx, 1);
+        if (s2.activeTab === tab2)
+          s2.activeTab = s2.tabs[s2.tabs.length - 1];
+        this.pushEvent?.({ event: "session.state", params: { sessionId: s2.sessionId, paused: s2.paused, tabs: s2.tabs.length } });
       }
     });
     const onContextPage = (p) => {
-      if (s.tabs.some((x) => x.page === p))
+      if (s2.tabs.some((x) => x.page === p))
         return;
       if (this.__creatingPages?.has(p))
         return;
-      this.adoptPage(s, p).catch(() => {});
+      this.adoptPage(s2, p).catch(() => {});
     };
-    if (!s.__contextHooked) {
-      s.__contextHooked = true;
-      s.context.on?.("page", onContextPage);
-      s.context.once?.("close", () => {
+    if (!s2.__contextHooked) {
+      s2.__contextHooked = true;
+      s2.context.on?.("page", onContextPage);
+      s2.context.once?.("close", () => {
         try {
-          s.context.off?.("page", onContextPage);
+          s2.context.off?.("page", onContextPage);
         } catch {}
       });
     }
-    attachTabEvents({ ...tab, onNavigate: () => {
-      tab.snapshot = undefined;
+    attachTabEvents({ ...tab2, onNavigate: () => {
+      tab2.snapshot = undefined;
     } }, cdp);
     try {
       await cdp.send("Network.enable", { maxTotalBufferSize: 8000000, maxResourceBufferSize: 4000000 });
     } catch {}
-    setBlockPattern(cdp, tab.net, "clear");
+    setBlockPattern(cdp, tab2.net, "clear");
     page.on("dialog", (d) => {
-      tab.pendingDialog = { type: d.type(), message: d.message(), accepted: true };
-      tab.journal.push("dialog", `${d.type()}: ${d.message().slice(0, 120)}`);
+      tab2.pendingDialog = { type: d.type(), message: d.message(), accepted: true };
+      tab2.journal.push("dialog", `${d.type()}: ${d.message().slice(0, 120)}`);
       d.accept().catch(() => {});
     });
     page.on("download", (d) => {
       (async () => {
-        const rec = { id: randomBytes(4).toString("hex"), ts: Date.now(), tab: tab.id, suggestedFilename: d.suggestedFilename(), url: String(d.url?.() ?? ""), state: "pending" };
-        s.downloads.push(rec);
-        if (s.downloads.length > 100)
-          s.downloads.splice(0, s.downloads.length - 100);
+        const rec = { id: randomBytes(4).toString("hex"), ts: Date.now(), tab: tab2.id, suggestedFilename: d.suggestedFilename(), url: String(d.url?.() ?? ""), state: "pending" };
+        s2.downloads.push(rec);
+        if (s2.downloads.length > 100)
+          s2.downloads.splice(0, s2.downloads.length - 100);
         try {
           const base = paths().downloads;
           ensureDir(base);
@@ -5822,70 +6594,70 @@ class SessionManager {
             p = out;
             failure = undefined;
           }
-          tab.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: p };
+          tab2.pendingDownload = { suggestedFilename: d.suggestedFilename(), path: p };
           rec.path = p;
           rec.state = "done";
           try {
             rec.bytes = (await import("node:fs")).statSync(p).size;
           } catch {}
-          tab.journal.push("download", `${d.suggestedFilename()} → ${p}`);
+          tab2.journal.push("download", `${d.suggestedFilename()} → ${p}`);
         } catch (e) {
           rec.state = "failed";
           rec.error = String(e?.message ?? e);
-          tab.journal.push("download", `${d.suggestedFilename()} 失败：${rec.error}`);
+          tab2.journal.push("download", `${d.suggestedFilename()} 失败：${rec.error}`);
         }
       })();
     });
     page.on("framenavigated", () => {
-      tab.snapshot = undefined;
+      tab2.snapshot = undefined;
     });
-    s.tabs.push(tab);
-    s.activeTab = tab;
+    s2.tabs.push(tab2);
+    s2.activeTab = tab2;
     if (url)
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
-    return tab;
+    return tab2;
   }
-  active(s) {
-    if (!s.activeTab)
+  active(s2) {
+    if (!s2.activeTab)
       throw new BrowserError(ErrorCodes.NOT_FOUND, "该会话还没有打开的标签页；先调用 browser_open");
-    return s.activeTab;
+    return s2.activeTab;
   }
-  tab(s, id) {
+  tab(s2, id) {
     if (!id)
-      return this.active(s);
-    const t = s.tabs.find((x) => x.id === id);
+      return this.active(s2);
+    const t = s2.tabs.find((x) => x.id === id);
     if (!t)
       throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到标签页 ${id}`);
     return t;
   }
   async open(p) {
-    const s = await this.ensure(p.sessionId);
+    const s2 = await this.ensure(p.sessionId);
     assertHttpUrl2(p.url);
-    assertUrlAllowed(p.url, s.policy);
-    let tab;
+    assertUrlAllowed(p.url, s2.policy);
+    let tab2;
     if (p.newTab) {
-      tab = await this.newTab(s);
-    } else if (s.activeTab && s.activeTab.page.url() === "about:blank" && s.tabs.length === 1) {
-      tab = s.activeTab;
-    } else if (!s.activeTab) {
-      tab = await this.newTab(s);
+      tab2 = await this.newTab(s2);
+    } else if (s2.activeTab && s2.activeTab.page.url() === "about:blank" && s2.tabs.length === 1) {
+      tab2 = s2.activeTab;
+    } else if (!s2.activeTab) {
+      tab2 = await this.newTab(s2);
     } else {
-      tab = s.activeTab;
+      tab2 = s2.activeTab;
     }
-    await tab.page.goto(p.url, {
+    await tab2.page.goto(p.url, {
       waitUntil: p.waitUntil === "domcontentloaded" ? "domcontentloaded" : "load",
       timeout: p.timeoutMs ?? 45000
     });
     if (p.waitUntil === "network") {
-      await this.settle(tab, "dom");
-      await this.waitNetworkIdle(tab, 500, Math.min(15000, (p.timeoutMs ?? 45000) - 1000));
+      await this.settle(tab2, "dom");
+      await this.waitNetworkIdle(tab2, 500, Math.min(15000, (p.timeoutMs ?? 45000) - 1000));
     } else {
-      await this.settle(tab, "dom");
+      await this.settle(tab2, "dom");
     }
-    const snap = await this.observe(s, tab, "outline", undefined, 3000);
-    s.toolCalls++;
+    const snap = await this.observe(s2, tab2, "outline", undefined, 3000);
+    s2.toolCalls++;
     return {
-      tab: tab.id,
+      tab: tab2.id,
       sid: snap.sid,
       url: snap.url,
       title: snap.title,
@@ -5897,62 +6669,62 @@ class SessionManager {
       folded: snap.folded
     };
   }
-  async observe(s, tab, detail = "outline", within, budget, cursor) {
-    const { snap, elements } = await takeSnapshotWithElements({ page: tab.page, cdp: tab.cdp, tab: tab.id, detail, within, budget, previous: tab.snapshot, cursor });
+  async observe(s2, tab2, detail = "outline", within, budget, cursor) {
+    const { snap, elements } = await takeSnapshotWithElements({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, detail, within, budget, previous: tab2.snapshot, cursor });
     if (!cursor) {
-      tab.snapshot = snap;
-      tab.lastElements = elements;
+      tab2.snapshot = snap;
+      tab2.lastElements = elements;
     }
     try {
-      tab.lastUrl = tab.page.url();
-      tab.lastTitle = await tab.page.title();
-      tab.page._lastTitle = tab.lastTitle;
+      tab2.lastUrl = tab2.page.url();
+      tab2.lastTitle = await tab2.page.title();
+      tab2.page._lastTitle = tab2.lastTitle;
     } catch {}
     return snap;
   }
-  async snapshot(sessionId, opts = {}) {
-    const s = await this.ensure(sessionId);
-    const tab = this.tab(s, opts.tab);
-    s.toolCalls++;
-    const snap = await this.observe(s, tab, opts.detail ?? "outline", opts.within, opts.budget, opts.cursor);
-    if (opts.cursor) {
-      return { ...snap, sid: tab.snapshot?.sid ?? snap.sid };
+  async snapshot(sessionId2, opts2 = {}) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    s2.toolCalls++;
+    const snap = await this.observe(s2, tab2, opts2.detail ?? "outline", opts2.within, opts2.budget, opts2.cursor);
+    if (opts2.cursor) {
+      return { ...snap, sid: tab2.snapshot?.sid ?? snap.sid };
     }
     return snap;
   }
-  async settle(tab, mode = "dom", quietMs = 300, timeoutMs = 5000) {
+  async settle(tab2, mode = "dom", quietMs = 300, timeoutMs = 5000) {
     if (mode === "none")
       return;
     try {
-      await tab.page.evaluate(`(async (quiet, max) => {
+      await tab2.page.evaluate(`(async (quiet, max) => {
           const t0 = performance.now();
           let last = t0;
           const obs = new MutationObserver(() => { last = performance.now(); });
           obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
           while (performance.now() - last < quiet && performance.now() - t0 < max) { await new Promise(r => setTimeout(r, 50)); }
           obs.disconnect();
-        })(${quietMs}, ${timeoutMs})`, quietMs, timeoutMs);
+        })(${quietMs}, ${timeoutMs})`);
     } catch {}
     if (mode === "network")
-      await this.waitNetworkIdle(tab, quietMs + 200, timeoutMs);
+      await this.waitNetworkIdle(tab2, quietMs + 200, timeoutMs);
   }
-  async waitNetworkIdle(tab, quietMs = 500, timeoutMs = 5000) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const last = tab.net.lastActivityAt ?? 0;
-      const inflight = tab.net.order.filter((r) => !r.finished && !r.failed && Date.now() - r.ts < 30000).length;
+  async waitNetworkIdle(tab2, quietMs = 500, timeoutMs = 5000) {
+    const deadline2 = Date.now() + timeoutMs;
+    while (Date.now() < deadline2) {
+      const last = tab2.net.lastActivityAt ?? 0;
+      const inflight = tab2.net.order.filter((r) => !r.finished && !r.failed && Date.now() - r.ts < 30000).length;
       if (inflight === 0 && Date.now() - last >= quietMs)
         return true;
       await new Promise((r) => setTimeout(r, 60));
     }
     return false;
   }
-  async confirmHints(tab, step) {
+  async confirmHints(tab2, step) {
     const ref = step.ref;
     if (!ref) {
-      if (step.type === "press" && step.key === "Enter" && tab.snapshot) {
+      if (step.type === "press" && step.key === "Enter" && tab2.snapshot) {
         try {
-          const r = await tab.page.evaluate(() => {
+          const r = await tab2.page.evaluate(() => {
             const el = document.activeElement;
             if (!el)
               return;
@@ -5966,24 +6738,24 @@ class SessionManager {
       }
       return;
     }
-    if (!tab.snapshot)
+    if (!tab2.snapshot)
       return;
-    const entry = tab.snapshot.refs.get(ref);
+    const entry = tab2.snapshot.refs.get(ref);
     if (!entry)
       return;
     try {
       await Promise.resolve().then(() => init_inject());
       const decl = FIND_BY_INDEX_FN.trim().replace(/^\(idx,\s*gen\)\s*=>/, "function(idx, gen)");
-      const objectId = await tab.cdp.send("Runtime.callFunctionOn", {
+      const objectId = await tab2.cdp.send("Runtime.callFunctionOn", {
         functionDeclaration: decl,
-        executionContextId: tab.snapshot.isolatedWorlds.get(entry.frameId),
-        arguments: [{ value: entry.idx }, { value: tab.snapshot.gen }],
+        executionContextId: tab2.snapshot.isolatedWorlds.get(entry.frameId),
+        arguments: [{ value: entry.idx }, { value: tab2.snapshot.gen }],
         returnByValue: false
       });
       const id = objectId?.result?.objectId;
       if (!id)
         return { name: entry.name };
-      const r = await tab.cdp.send("Runtime.callFunctionOn", {
+      const r = await tab2.cdp.send("Runtime.callFunctionOn", {
         objectId: id,
         functionDeclaration: `function(){
           const el = this;
@@ -5999,68 +6771,68 @@ class SessionManager {
       return { name: entry.name };
     }
   }
-  async act(sessionId, params) {
-    const s = await this.ensure(sessionId);
-    if (s.paused)
+  async act(sessionId2, params) {
+    const s2 = await this.ensure(sessionId2);
+    if (s2.paused)
       throw new BrowserError(ErrorCodes.PAUSED, "浏览器已暂停；用户需要先恢复（/browser resume 或面板里的恢复按钮）");
-    const tab = this.tab(s, params.tab);
+    const tab2 = this.tab(s2, params.tab);
     const approved = new Set(params.approved ?? []);
-    const before = await this.captureDiffBase(tab);
+    const before = await this.captureDiffBase(tab2);
     const results = [];
-    let ok = true;
+    let ok2 = true;
     for (let i = 0;i < params.steps.length; i++) {
       const step = params.steps[i];
-      const t0 = Date.now();
-      s.toolCalls++;
-      if (s.policy.confirmSensitive) {
-        const hints = await this.confirmHints(tab, step);
-        const hit = checkSensitive(step, hints, s.policy.extraSensitiveText);
+      const t02 = Date.now();
+      s2.toolCalls++;
+      if (s2.policy.confirmSensitive) {
+        const hints = await this.confirmHints(tab2, step);
+        const hit = checkSensitive(step, hints, s2.policy.extraSensitiveText);
         if (hit && !approved.has(`${i}`)) {
-          const remembered = s.policy.rememberedRules?.[hit.rule];
+          const remembered = s2.policy.rememberedRules?.[hit.rule];
           if (remembered === "allow") {
-            tab.journal.push("action", `confirm auto-approved (remembered): ${hit.summary}`);
+            tab2.journal.push("action", `confirm auto-approved (remembered): ${hit.summary}`);
           } else if (remembered === "deny") {
-            tab.journal.push("action", `confirm auto-denied (remembered): ${hit.summary}`);
+            tab2.journal.push("action", `confirm auto-denied (remembered): ${hit.summary}`);
             return { ok: false, steps: results, status: "needs_confirmation", confirm: { requestId: "", stepIndex: i, type: hit.type, summary: hit.summary, rule: hit.rule, remembered: "deny" } };
           } else {
             const requestId = randomBytes(6).toString("hex");
             const confirm = { requestId, stepIndex: i, type: hit.type, summary: hit.summary, rule: hit.rule };
-            this.pushEvent?.({ event: "session.confirm", params: { sessionId, requestId, summary: hit.summary, rule: hit.rule } });
-            const approvedNow = await this.askConfirm(s, i, step, hit, requestId);
+            this.pushEvent?.({ event: "session.confirm", params: { sessionId: sessionId2, requestId, summary: hit.summary, rule: hit.rule } });
+            const approvedNow = await this.askConfirm(s2, i, step, hit, requestId);
             if (!approvedNow) {
-              tab.journal.push("action", `confirm denied: ${hit.summary}`);
+              tab2.journal.push("action", `confirm denied: ${hit.summary}`);
               return { ok: false, steps: results, status: "needs_confirmation", confirm };
             }
-            tab.journal.push("action", `confirm approved: ${hit.summary}`);
+            tab2.journal.push("action", `confirm approved: ${hit.summary}`);
           }
         }
       }
       try {
-        const r = await performStep({ tab, session: s, step, timeoutMs: params.timeoutMs ?? 15000 });
-        const res = { index: i, type: step.type, ok: true, durationMs: Date.now() - t0, ...r };
+        const r = await performStep({ tab: tab2, session: s2, step, timeoutMs: params.timeoutMs ?? 15000 });
+        const res = { index: i, type: step.type, ok: true, durationMs: Date.now() - t02, ...r };
         results.push(res);
-        this.pushEvent?.({ event: "page.action", params: { sessionId, tab: tab.id, step, result: res, ts: Date.now() } });
-        await this.settle(tab, params.settle ?? "dom");
-        tab.journal.push("action", `${step.type} ${JSON.stringify(step.ref ?? step.key ?? "")} ok`);
+        this.pushEvent?.({ event: "page.action", params: { sessionId: sessionId2, tab: tab2.id, step, result: res, ts: Date.now() } });
+        await this.settle(tab2, params.settle ?? "dom");
+        tab2.journal.push("action", `${step.type} ${JSON.stringify(step.ref ?? step.key ?? "")} ok`);
       } catch (e) {
-        const code = e?.code ?? ErrorCodes.INTERNAL;
-        const res = { index: i, type: step.type, ok: false, code, message: String(e?.message ?? e), durationMs: Date.now() - t0 };
-        tab.journal.push("action", `${step.type} failed [${code}]`);
+        const code2 = e?.code ?? ErrorCodes.INTERNAL;
+        const res = { index: i, type: step.type, ok: false, code: code2, message: String(e?.message ?? e), durationMs: Date.now() - t02 };
+        tab2.journal.push("action", `${step.type} failed [${code2}]`);
         results.push(res);
-        this.pushEvent?.({ event: "page.action", params: { sessionId, tab, step, result: res, ts: Date.now() } });
-        ok = false;
+        this.pushEvent?.({ event: "page.action", params: { sessionId: sessionId2, tab: tab2, step, result: res, ts: Date.now() } });
+        ok2 = false;
         break;
       }
     }
-    const diff = await this.computeDiff(tab, before, s);
+    const diff = await this.computeDiff(tab2, before, s2);
     let snapshot;
     if (params.observe !== false) {
       const changed = !!diff && (!!diff.url || !!diff.title || !!diff.addedText || !!diff.appeared || !!diff.disappeared);
-      snapshot = await this.observe(s, tab, params.detail ?? (changed ? "full" : "outline"));
+      snapshot = await this.observe(s2, tab2, params.detail ?? (changed ? "full" : "outline"));
     }
-    return { ok, steps: results, status: "ok", diff, snapshot };
+    return { ok: ok2, steps: results, status: "ok", diff, snapshot };
   }
-  askConfirm(s, stepIndex, step, hit, requestId) {
+  askConfirm(s2, stepIndex, step, hit, requestId) {
     return new Promise((resolve) => {
       const pending = {
         requestId,
@@ -6071,63 +6843,63 @@ class SessionManager {
         createdAt: Date.now(),
         resolve: (approved) => {
           clearTimeout(timeout);
-          s.pendingConfirms.delete(requestId);
+          s2.pendingConfirms.delete(requestId);
           resolve(approved);
         }
       };
-      s.pendingConfirms.set(requestId, pending);
-      const timeoutMs = Math.max(1000, Number(s.policy.confirmTimeoutMs ?? 60000));
+      s2.pendingConfirms.set(requestId, pending);
+      const timeoutMs = Math.max(1000, Number(s2.policy.confirmTimeoutMs ?? 60000));
       const timeout = setTimeout(() => {
-        if (s.pendingConfirms.delete(requestId))
+        if (s2.pendingConfirms.delete(requestId))
           resolve(false);
       }, timeoutMs);
     });
   }
-  async requestConfirm(s, hit, stepIndex = 0, step = { type: "eval" }) {
-    if (s.paused)
+  async requestConfirm(s2, hit, stepIndex = 0, step = { type: "eval" }) {
+    if (s2.paused)
       throw new BrowserError(ErrorCodes.PAUSED, "浏览器已暂停；用户需要先恢复（/browser resume 或面板里的恢复按钮）");
-    if (!s.policy.confirmSensitive)
+    if (!s2.policy.confirmSensitive)
       return { approved: true };
-    const remembered = s.policy.rememberedRules?.[hit.rule];
+    const remembered = s2.policy.rememberedRules?.[hit.rule];
     if (remembered === "allow")
       return { approved: true, auto: "allow" };
     if (remembered === "deny")
       return { approved: false, auto: "deny", confirm: { requestId: "", stepIndex, type: hit.type, summary: hit.summary, rule: hit.rule, remembered: "deny" } };
     const requestId = randomBytes(6).toString("hex");
     const confirm = { requestId, stepIndex, type: hit.type, summary: hit.summary, rule: hit.rule };
-    this.pushEvent?.({ event: "session.confirm", params: { sessionId: s.sessionId, requestId, summary: hit.summary, rule: hit.rule } });
-    const approved = await this.askConfirm(s, stepIndex, step, hit, requestId);
+    this.pushEvent?.({ event: "session.confirm", params: { sessionId: s2.sessionId, requestId, summary: hit.summary, rule: hit.rule } });
+    const approved = await this.askConfirm(s2, stepIndex, step, hit, requestId);
     return { approved, confirm };
   }
-  confirm(sessionId, requestId, approve, remember) {
-    const s = this.sessions.get(sessionId);
-    const p = s?.pendingConfirms.get(requestId);
+  confirm(sessionId2, requestId, approve, remember) {
+    const s2 = this.sessions.get(sessionId2);
+    const p = s2?.pendingConfirms.get(requestId);
     if (!p)
       return { ok: false, found: false };
     if (remember === "allow" || remember === "deny") {
-      s.policy.rememberedRules[p.rule] = remember;
+      s2.policy.rememberedRules[p.rule] = remember;
     }
     p.resolve(approve);
     return { ok: true, found: true, ...remember ? { remembered: `${p.rule}=${remember}` } : {} };
   }
-  setRememberedRule(sessionId, rule, decision) {
-    const s = this.sessions.get(sessionId);
-    if (!s)
+  setRememberedRule(sessionId2, rule, decision) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
       return {};
     if (decision === null)
-      delete s.policy.rememberedRules[rule];
+      delete s2.policy.rememberedRules[rule];
     else
-      s.policy.rememberedRules[rule] = decision;
-    return { ...s.policy.rememberedRules };
+      s2.policy.rememberedRules[rule] = decision;
+    return { ...s2.policy.rememberedRules };
   }
-  async captureDiffBase(tab) {
+  async captureDiffBase(tab2) {
     let url = "";
     let title = "";
     try {
-      url = tab.page.url();
-      title = tab.lastTitle ?? await tab.page.title();
+      url = tab2.page.url();
+      title = tab2.lastTitle ?? await tab2.page.title();
     } catch {}
-    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: "", detail: "full" });
+    const { elements } = await collectPageModel({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, sid: "", detail: "full" }, { stamp: false });
     const textKeys = new Set;
     for (const e of elements)
       if (e.isText && e.text) {
@@ -6137,24 +6909,24 @@ class SessionManager {
       }
     let bodyText = "";
     try {
-      bodyText = normSpace(await tab.page.evaluate(() => document.body?.innerText ?? ""));
+      bodyText = normSpace(await tab2.page.evaluate(() => document.body?.innerText ?? ""));
     } catch {}
     return { url, title, elements, textKeys, bodyText };
   }
-  async computeDiff(tab, base, _s) {
+  async computeDiff(tab2, base, _s) {
     const diff = {};
     let url = "";
     let title = "";
     try {
-      url = tab.page.url();
-      title = await tab.page.title();
-      tab.page._lastTitle = title;
+      url = tab2.page.url();
+      title = await tab2.page.title();
+      tab2.page._lastTitle = title;
     } catch {}
     if (url && url !== base.url)
       diff.url = url;
     if (title && title !== base.title)
       diff.title = title;
-    const { elements } = await collectPageModel({ page: tab.page, cdp: tab.cdp, tab: tab.id, sid: "", detail: "full" });
+    const { elements } = await collectPageModel({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, sid: "", detail: "full" }, { stamp: false });
     const baseKeys = new Set(base.elements.map((e) => `${e.role}|${e.name}`));
     const nowKeys = new Set(elements.map((e) => `${e.role}|${e.name}`));
     const isInteractiveKey = (k) => !["paragraph", "heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "listitem", "generic"].includes(k.split("|")[0]);
@@ -6173,7 +6945,7 @@ class SessionManager {
       }
     }
     try {
-      const nowText = normSpace(await tab.page.evaluate(() => document.body?.innerText ?? ""));
+      const nowText = normSpace(await tab2.page.evaluate(() => document.body?.innerText ?? ""));
       const cnt = (str, sub) => str.split(sub).length - 1;
       if (nowText !== base.bodyText) {
         const before = base.bodyText.split(/(?<=[。！？.!?;；]) |\n/).map((x) => x.trim()).filter(Boolean);
@@ -6182,9 +6954,9 @@ class SessionManager {
         for (const l of before)
           counts.set(l, (counts.get(l) ?? 0) + 1);
         for (const l of now) {
-          const c = counts.get(l) ?? 0;
-          if (c > 0)
-            counts.set(l, c - 1);
+          const c2 = counts.get(l) ?? 0;
+          if (c2 > 0)
+            counts.set(l, c2 - 1);
           else if (l.length <= 200 && !newTexts.some((t) => t.includes(l) || l.includes(t)))
             newTexts.push(l.slice(0, 160));
         }
@@ -6192,28 +6964,28 @@ class SessionManager {
     } catch {}
     if (newTexts.length)
       diff.addedText = newTexts.slice(0, 6);
-    if (tab.pendingDialog) {
-      diff.dialog = tab.pendingDialog;
-      tab.pendingDialog = undefined;
+    if (tab2.pendingDialog) {
+      diff.dialog = tab2.pendingDialog;
+      tab2.pendingDialog = undefined;
     }
-    if (tab.pendingDownload) {
-      diff.download = tab.pendingDownload;
-      tab.pendingDownload = undefined;
+    if (tab2.pendingDownload) {
+      diff.download = tab2.pendingDownload;
+      tab2.pendingDownload = undefined;
     }
     return diff;
   }
-  async tabs(sessionId, op, arg) {
-    const s = await this.ensure(sessionId);
+  async tabs(sessionId2, op, arg) {
+    const s2 = await this.ensure(sessionId2);
     if (op === "new")
-      await this.newTab(s, arg?.url);
+      await this.newTab(s2, arg?.url);
     else if (op === "close") {
-      const t = this.tab(s, arg?.tab);
-      s.tabs = s.tabs.filter((x) => x !== t);
-      if (s.activeTab === t) {
-        s.activeTab = s.tabs[s.tabs.length - 1];
-        if (s.activeTab) {
+      const t = this.tab(s2, arg?.tab);
+      s2.tabs = s2.tabs.filter((x) => x !== t);
+      if (s2.activeTab === t) {
+        s2.activeTab = s2.tabs[s2.tabs.length - 1];
+        if (s2.activeTab) {
           try {
-            await s.activeTab.page.bringToFront();
+            await s2.activeTab.page.bringToFront();
           } catch {}
         }
       }
@@ -6227,44 +6999,44 @@ class SessionManager {
       try {
         await t.page.close();
       } catch {}
-      if (s.tabs.length === 0)
-        this.pushEvent?.({ event: "session.state", params: { sessionId, paused: s.paused, tabs: 0 } });
+      if (s2.tabs.length === 0)
+        this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: s2.paused, tabs: 0 } });
     } else if (op === "switch") {
-      const t = this.tab(s, arg?.tab);
-      s.activeTab = t;
+      const t = this.tab(s2, arg?.tab);
+      s2.activeTab = t;
       try {
         await t.page.bringToFront();
       } catch {}
     }
-    return this.info(s).tabs;
+    return this.info(s2).tabs;
   }
-  async setPaused(sessionId, paused, note) {
-    const s = await this.ensure(sessionId);
-    s.paused = paused;
+  async setPaused(sessionId2, paused, note) {
+    const s2 = await this.ensure(sessionId2);
+    s2.paused = paused;
     if (note)
-      s.resumeNote = { note: String(note), elapsedMs: s.handoff ? Date.now() - s.handoff.createdAt : 0, ts: Date.now() };
+      s2.resumeNote = { note: String(note), elapsedMs: s2.handoff ? Date.now() - s2.handoff.createdAt : 0, ts: Date.now() };
     if (!paused)
-      this.settleHandoff(s, { resumed: true, note: note ? String(note) : undefined });
-    this.pushEvent?.({ event: "session.state", params: { sessionId, paused, ...note ? { note: String(note) } : {} } });
+      this.settleHandoff(s2, { resumed: true, note: note ? String(note) : undefined });
+    this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused, ...note ? { note: String(note) } : {} } });
   }
-  async stateLine(sessionId) {
-    const s = this.sessions.get(sessionId);
-    if (!s)
+  async stateLine(sessionId2) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
       return;
-    const tab = s.activeTab;
+    const tab2 = s2.activeTab;
     let url;
     let title;
     try {
-      url = tab?.page.url();
-      title = tab ? await tab.page.title() : undefined;
+      url = tab2?.page.url();
+      title = tab2 ? await tab2.page.title() : undefined;
     } catch {}
     return [
       url,
       title ? JSON.stringify(title) : "",
-      `标签 ${s.tabs.length}`,
-      s.paused ? "已暂停" : "",
-      s.handoff ? `等待用户接管：${s.handoff.reason}` : "",
-      s.resumeNote ? `用户已接管并恢复（${s.resumeNote.elapsedMs}ms${s.resumeNote.note ? `，备注：${s.resumeNote.note}` : ""}）` : ""
+      `标签 ${s2.tabs.length}`,
+      s2.paused ? "已暂停" : "",
+      s2.handoff ? `等待用户接管：${s2.handoff.reason}` : "",
+      s2.resumeNote ? `用户已接管并恢复（${s2.resumeNote.elapsedMs}ms${s2.resumeNote.note ? `，备注：${s2.resumeNote.note}` : ""}）` : ""
     ].filter(Boolean).join(" · ");
   }
   async closeAll() {
@@ -6283,10 +7055,10 @@ function assertHttpUrl2(url) {
     throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `只允许 http/https，拒绝 ${u.protocol}`);
   }
 }
-function normSpace(s) {
-  return s.split(/\s+/).join(" ").trim();
+function normSpace(s2) {
+  return s2.split(/\s+/).join(" ").trim();
 }
-installSessionExt(SessionManager);
+installSessionExt(SessionManager2);
 
 // packages/daemon/src/main.ts
 init_trace();
@@ -6305,7 +7077,15 @@ var TRACED_METHODS = new Set([
   "session.close",
   "tabs.new",
   "tabs.close",
-  "tabs.switch"
+  "tabs.switch",
+  "page.input",
+  "page.nav",
+  "page.handoff",
+  "page.downloads",
+  "page.inspect",
+  "session.save",
+  "session.restore",
+  "session.forget"
 ]);
 function summarize(result) {
   if (result === null || result === undefined)
@@ -6331,9 +7111,29 @@ function summarize(result) {
     bits.push(`path=${String(result.path).slice(0, 120)}`);
   if (result.steps)
     bits.push(`steps=${result.steps.length}`);
+  if (result.diff && typeof result.diff === "object") {
+    const d = result.diff;
+    const db = [];
+    if (d.url)
+      db.push("url");
+    if (d.title)
+      db.push("title");
+    if (d.appeared?.length)
+      db.push("appeared=" + d.appeared.length);
+    if (d.disappeared?.length)
+      db.push("disappeared=" + d.disappeared.length);
+    if (d.addedText?.length)
+      db.push("addedText=" + d.addedText.length);
+    if (d.dialog)
+      db.push("dialog");
+    if (d.download)
+      db.push("download");
+    if (db.length)
+      bits.push("diff=" + db.join(","));
+  }
   return bits.join(" ").slice(0, 300);
 }
-var VERSION = "0.3.0";
+var VERSION = "0.4.0";
 var clients = new Set;
 function log(...args) {
   process.stderr.write(`[daemon] ${args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}
@@ -6390,13 +7190,13 @@ async function main() {
   const token = randomBytes2(24).toString("hex");
   const events = (ev) => {
     const data = JSON.stringify(ev);
-    for (const c of clients) {
+    for (const c2 of clients) {
       try {
-        c.send(data);
+        c2.send(data);
       } catch {}
     }
   };
-  const manager = new SessionManager(kernel, events);
+  const manager = new SessionManager2(kernel, events);
   const httpServer = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/health") {
@@ -6452,19 +7252,19 @@ async function main() {
         reply({ id: msg?.id ?? null, error: { code: ErrorCodes.BAD_PARAMS, message: "missing method" } });
         return;
       }
-      const t0 = Date.now();
-      const sessionId = String(msg.params?.sessionId ?? "default");
+      const t02 = Date.now();
+      const sessionId2 = String(msg.params?.sessionId ?? "default");
       try {
         const result = await dispatch(msg, manager, kernel);
         reply({ id: msg.id ?? null, result });
         if (TRACED_METHODS.has(msg.method)) {
-          appendTrace({ ts: t0, sessionId, method: msg.method, params: msg.params, ok: true, durationMs: Date.now() - t0, resultSummary: summarize(result) });
+          appendTrace({ ts: t02, sessionId: sessionId2, method: msg.method, params: msg.params, ok: true, durationMs: Date.now() - t02, resultSummary: summarize(result) });
         }
       } catch (e) {
         const err = e instanceof BrowserError ? e.toJSON() : { code: ErrorCodes.INTERNAL, message: String(e?.message ?? e) };
         reply({ id: msg.id ?? null, error: err });
         if (TRACED_METHODS.has(msg.method)) {
-          appendTrace({ ts: t0, sessionId, method: msg.method, params: msg.params, ok: false, code: err.code, message: err.message, durationMs: Date.now() - t0 });
+          appendTrace({ ts: t02, sessionId: sessionId2, method: msg.method, params: msg.params, ok: false, code: err.code, message: err.message, durationMs: Date.now() - t02 });
         }
       }
     });
@@ -6478,7 +7278,7 @@ async function main() {
   process.stdout.write(JSON.stringify({ ok: true, pid: process.pid, port, version: VERSION, kernel: kernel.info, protocol: PROTOCOL_VERSION }) + `
 `);
   let shuttingDown = false;
-  const shutdown = async (code = 0) => {
+  const shutdown = async (code2 = 0) => {
     if (shuttingDown)
       return;
     shuttingDown = true;
@@ -6501,7 +7301,7 @@ async function main() {
           unlinkSync(f);
       }
     } catch {}
-    process.exit(code);
+    process.exit(code2);
   };
   process.on("SIGINT", () => void shutdown(0));
   process.on("SIGTERM", () => void shutdown(0));
@@ -6525,8 +7325,8 @@ async function dispatch(msg, manager, kernel) {
     case "session.ensure":
       return manager.info(await manager.ensure(p.sessionId));
     case "session.status": {
-      const s = manager.get(p.sessionId);
-      return s ? manager.info(s) : null;
+      const s2 = manager.get(p.sessionId);
+      return s2 ? manager.info(s2) : null;
     }
     case "session.close":
       return { closed: await manager.close(p.sessionId) };
@@ -6584,30 +7384,30 @@ async function dispatch(msg, manager, kernel) {
       return { rememberedRules: manager.setRememberedRule(p.sessionId, String(p.rule ?? ""), p.decision === "allow" || p.decision === "deny" ? p.decision : null) };
     }
     case "policy.get": {
-      const s = manager.get(p.sessionId);
-      return s ? { policy: s.policy, pendingConfirms: [...s.pendingConfirms.values()].map((c) => ({ requestId: c.requestId, summary: c.summary, rule: c.rule, stepIndex: c.stepIndex, createdAt: c.createdAt })) } : { policy: null, pendingConfirms: [] };
+      const s2 = manager.get(p.sessionId);
+      return s2 ? { policy: s2.policy, pendingConfirms: [...s2.pendingConfirms.values()].map((c2) => ({ requestId: c2.requestId, summary: c2.summary, rule: c2.rule, stepIndex: c2.stepIndex, createdAt: c2.createdAt })) } : { policy: null, pendingConfirms: [] };
     }
     case "policy.set": {
-      const s = await manager.ensure(p.sessionId);
+      const s2 = await manager.ensure(p.sessionId);
       const pol = p.policy ?? {};
       if (Array.isArray(pol.allowDomains))
-        s.policy.allowDomains = pol.allowDomains.map(String);
+        s2.policy.allowDomains = pol.allowDomains.map(String);
       if (Array.isArray(pol.denyDomains))
-        s.policy.denyDomains = pol.denyDomains.map(String);
+        s2.policy.denyDomains = pol.denyDomains.map(String);
       if (typeof pol.confirmSensitive === "boolean")
-        s.policy.confirmSensitive = pol.confirmSensitive;
+        s2.policy.confirmSensitive = pol.confirmSensitive;
       if (Array.isArray(pol.extraSensitiveText))
-        s.policy.extraSensitiveText = pol.extraSensitiveText.map(String);
+        s2.policy.extraSensitiveText = pol.extraSensitiveText.map(String);
       if (typeof pol.confirmTimeoutMs === "number" && pol.confirmTimeoutMs > 0)
-        s.policy.confirmTimeoutMs = Math.floor(pol.confirmTimeoutMs);
+        s2.policy.confirmTimeoutMs = Math.floor(pol.confirmTimeoutMs);
       if (pol.rememberedRules && typeof pol.rememberedRules === "object") {
         const r = {};
         for (const [k, v] of Object.entries(pol.rememberedRules))
           if (v === "allow" || v === "deny")
             r[String(k)] = v;
-        s.policy.rememberedRules = r;
+        s2.policy.rememberedRules = r;
       }
-      return { policy: s.policy };
+      return { policy: s2.policy };
     }
     case "page.read": {
       const r = await manager.read(p.sessionId, { mode: p.mode, ref: p.ref, tab: p.tab, budget: p.budget });
@@ -6618,16 +7418,19 @@ async function dispatch(msg, manager, kernel) {
       return { query: r.query, matches: r.matches, sid: r.sid };
     }
     case "page.shot": {
-      return await manager.shot(p.sessionId, { ref: p.ref, fullPage: p.fullPage, annotate: p.annotate, tab: p.tab });
+      return await manager.shot(p.sessionId, { ref: p.ref, fullPage: p.fullPage, annotate: p.annotate, clip: p.clip, grid: p.grid, zoom: p.zoom, quality: p.quality, tab: p.tab });
+    }
+    case "page.inspect": {
+      return await manager.inspect(p.sessionId, { ref: p.ref, selector: p.selector, tab: p.tab });
     }
     case "page.wait": {
-      return await manager.wait(p.sessionId, { for: p.for, text: p.text, ref: p.ref, timeoutMs: p.timeoutMs, tab: p.tab });
+      return await manager.wait(p.sessionId, { for: p.for, text: p.text, ref: p.ref, selector: p.selector, url: p.url, js: p.js, status: p.status, minStatus: p.minStatus, timeoutMs: p.timeoutMs, tab: p.tab });
     }
     case "page.eval": {
-      const code = String(p.code ?? "");
-      if (code.length > 20000)
+      const code2 = String(p.code ?? "");
+      if (code2.length > 20000)
         throw new BrowserError(ErrorCodes.BAD_PARAMS, "eval 代码过长");
-      return await manager.evalPage(p.sessionId, { code, ref: p.ref, tab: p.tab, approved: !!p.approved });
+      return await manager.evalPage(p.sessionId, { code: code2, ref: p.ref, tab: p.tab, approved: !!p.approved });
     }
     case "page.net": {
       return await manager.net(p.sessionId, { op: p.op, pattern: p.pattern, tab: p.tab, limit: p.limit });
@@ -6666,6 +7469,15 @@ async function dispatch(msg, manager, kernel) {
     }
     case "page.handoff": {
       return await manager.handoff(p.sessionId, { reason: p.reason, note: p.note, timeoutMs: p.timeoutMs });
+    }
+    case "session.save": {
+      return await manager.saveSession(p.sessionId);
+    }
+    case "session.restore": {
+      return await manager.restoreSession(p.sessionId);
+    }
+    case "session.forget": {
+      return manager.forgetSession(p.sessionId);
     }
     case "session.consumeResumeNote": {
       return { note: manager.consumeResumeNote(p.sessionId) };

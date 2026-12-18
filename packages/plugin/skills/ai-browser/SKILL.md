@@ -1,6 +1,6 @@
 ---
 name: ai-browser
-description: 使用 dsh-ai-browser 的工具（browser_open / browser_snapshot / browser_act / browser_read / browser_shot / browser_tabs / browser_handoff / browser_pause）完成网页任务：先观察再动作，批量操作，动作后看 diff；验证码/登录需要人时用 browser_handoff 交给用户在面板里直接操作。
+description: 使用 dsh-ai-browser 的工具（browser_open / browser_snapshot / browser_act / browser_read / browser_shot / browser_wait / browser_inspect / browser_trace / browser_session / browser_tabs / browser_handoff / browser_pause）完成网页任务：先观察再动作，批量操作，动作后看 diff；验证码/登录需要人时用 browser_handoff 交给用户在面板里直接操作。
 whenToUse: 当用户要求打开网页、在网站上搜索/查询、填写表单、点击链接、读取网页内容、截图某个页面时需要。
 ---
 
@@ -45,11 +45,23 @@ whenToUse: 当用户要求打开网页、在网站上搜索/查询、填写表�
 
 step 类型：
 - `click` / `fill`（清空后填）/ `type`（追加，`submit:true` 表示回车）/ `select`（value 或 label）/ `check` / `uncheck` / `hover` / `press`（可选 ref）/ `scroll`（`ref` 或 `dy`）/ `upload`（`paths: [...]`）/ `back` / `forward` / `reload`。
+- `dblclick` / `rightClick` / `scrollTo`（`ref` / `y` / `text`）/ `drag`（`from`、`to`、可选 `steps`）/ `clickAt{x,y,button?}` / `moveTo{x,y}`。
 
 动作结果：
 - `steps[i]`：是否成功、耗时、错误码。
 - `diff`：`url` / `title` 变化、`addedText`（新增文本）、`appeared` / `disappeared`（新出现/消失的元素）、`dialog`（弹窗自动接受）、`download`。
 - `text`：动作后的新快照（有变化时为 `full` 档，能看到新出现的文本）。
+
+## 等待、诊断与持久化（v0.4）
+
+- `browser_wait`：`for: "load"|"idle"|"network"|"text"|"ref"|"gone"|"selector"|"url"|"response"|"js"`。新条件：`selector`（CSS）、`url`（子串 / `*` 通配 / `/正则/`）、`js`（页面表达式为真）、`response`（`url` + `status` 或 `min_status`）。
+- `browser_inspect({ ref? | selector? })`：看单个元素的 role/name/rect/visible/disabled/推荐 CSS selector/上下文；元素定位不准或要写稳健选择器时用。
+- `browser_shot`：支持 `clip{x,y,w,h}`、`grid`（网格+刻度）、`zoom{x,y,w,h,scale}`、`quality`（JPEG）。
+- 会话持久化：`browser_session({ op: "save" | "restore" | "forget" })` —— 保存/恢复 cookie、localStorage、标签页；`reset`/`close` 前会自动存档，面板空态可点「恢复会话」。
+- `browser_trace({ tail? })`：看最近 N 条操作记录（`HH:MM:SS ✓ page.act 66ms …`）。
+- 跨域 iframe（OOPIF）里的元素也会进快照（`[iframe …]` 标记），其 ref 可直接用于 `browser_act`；`drag` 不能跨 frame。
+- 点击被遮挡时会先滚动重试一次，仍失败报 `BLOCKED_BY_POLICY`（`data.obscured`）；按提示重新快照再试。
+- 只查下载列表用 `browser_downloads`；`browser_find` 支持多关键词与 `/正则/`。
 
 ## 常见场景
 

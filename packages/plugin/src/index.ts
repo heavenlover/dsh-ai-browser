@@ -77,7 +77,7 @@ const tools = {
   },
   browser_act: {
     description:
-      '批量执行动作并返回每步结果、页面 diff 与新快照。steps 数组按序执行，首个失败即停。step 类型: click{ref,button?} / dblclick{ref} / rightClick{ref} / fill{ref,text}(清空后填) / type{ref,text,submit?} / select{ref,value} / check{ref} / uncheck{ref} / hover{ref} / press{key,ref?} / scroll{ref?|dy|dx} / scrollTo{ref?|y|text} / drag{from,to,steps?} / upload{ref,paths} / back / forward / reload。',
+      '批量执行动作并返回每步结果、页面 diff 与新快照。steps 数组按序执行，首个失败即停。step 类型: click{ref,button?} / dblclick{ref} / rightClick{ref} / fill{ref,text}(清空后填) / type{ref,text,submit?} / select{ref,value} / check{ref} / uncheck{ref} / hover{ref} / press{key,ref?} / scroll{ref?|dy|dx} / scrollTo{ref?|y|text} / drag{from,to,steps?} / clickAt{x,y,button?} / moveTo{x,y} / upload{ref,paths} / back / forward / reload。',
     parameters: {
       steps: { type: 'array', required: true, description: '动作步骤数组（对象）' },
       observe: { type: 'boolean', description: '是否在结果里带新快照，默认 true' },
@@ -120,32 +120,69 @@ const tools = {
     },
   },
   browser_shot: {
-    description: '截图保存到文件，返回路径与尺寸。ref=@eN 截该元素；full_page=true 截整页。',
+    description: '截图保存到文件，返回路径与尺寸。ref=@eN 截该元素（支持跨域 iframe）；full_page=true 截整页；annotate=true 叠加 @eN 标签（覆盖主 frame 与跨域 iframe）；grid=true 画 10% 网格与坐标刻度；clip={x,y,w,h} 页面坐标裁切；zoom={x,y,w,h,scale} 局部放大（scale 1–4）；quality=JPEG 质量（传了即输出 jpg）。',
     parameters: {
       ref: { type: 'string' },
       full_page: { type: 'boolean' },
       annotate: { type: 'boolean', description: 'true 时在截图上叠加 @eN 标签（与当前快照对应）' },
+      grid: { type: 'boolean', description: 'true 时画 10% 网格与坐标刻度' },
+      clip: { type: 'object', description: '页面坐标系裁切区域 {x,y,w,h}' },
+      zoom: { type: 'object', description: '局部放大 {x,y,w,h,scale}' },
+      quality: { type: 'number', description: 'JPEG 质量 10–100（传了即输出 jpg）' },
       tab: { type: 'string' },
     },
     execute: async (args: any, exec: any) => {
       const c = await clientFor(exec)
-      const r = await c.call('page.shot', { sessionId: sessionOf(exec), ref: args.ref, fullPage: !!args.full_page, annotate: !!args.annotate, tab: args.tab }, { signal: exec?.signal })
-      return { kind: 'success', text: `截图已保存：${r.path}（${r.width}×${r.height}）\n（文件路径）${r.path}` }
+      const r = await c.call('page.shot', { sessionId: sessionOf(exec), ref: args.ref, fullPage: !!args.full_page, annotate: !!args.annotate, clip: args.clip, grid: !!args.grid, zoom: args.zoom, quality: args.quality, tab: args.tab }, { signal: exec?.signal })
+      return { kind: 'success', text: `截图已保存：${r.path}（${r.width}×${r.height}）\n（文件路径）${r.path}`, image: { path: r.path, mime: String(r.path).endsWith('.jpg') ? 'image/jpeg' : 'image/png', width: r.width, height: r.height } }
     },
   },
   browser_wait: {
-    description: '等待条件满足：for=load|idle|network|text|ref|gone。text 用 text 参数，ref 用 ref 参数；network=等网络空闲。',
+    description: '等待条件满足：for=load|idle|network|text|ref|gone|selector|url|response|js。text 用 text 参数，ref 用 ref 参数，selector 用 selector（CSS），url 用 url（支持 * 通配与 /正则/），response 用 url（+status 或 minStatus），js 用 js（表达式为真）。network=等网络空闲。',
     parameters: {
-      for: { type: 'string', required: true, enum: ['load', 'idle', 'text', 'ref', 'gone', 'network'] },
+      for: { type: 'string', required: true, enum: ['load', 'idle', 'text', 'ref', 'gone', 'network', 'selector', 'url', 'response', 'js'] },
       text: { type: 'string' },
       ref: { type: 'string' },
+      selector: { type: 'string', description: 'for=selector 时的 CSS 选择器' },
+      url: { type: 'string', description: 'for=url/response 时的 URL 匹配（子串、* 通配或 /正则/）' },
+      js: { type: 'string', description: 'for=js 时的页面表达式（为真即满足）' },
+      status: { type: 'number', description: 'for=response：精确状态码' },
+      min_status: { type: 'number', description: 'for=response：最小状态码（如 200）' },
       timeout_ms: { type: 'number' },
       tab: { type: 'string' },
     },
     execute: async (args: any, exec: any) => {
       const c = await clientFor(exec)
-      const r = await c.call('page.wait', { sessionId: sessionOf(exec), for: args.for, text: args.text, ref: args.ref, timeoutMs: args.timeout_ms, tab: args.tab }, { signal: exec?.signal })
-      return { kind: 'success', text: r.ok ? `✓ 已满足（${r.elapsedMs}ms）` : `✗ 等待超时（${r.elapsedMs}ms）` }
+      const r = await c.call('page.wait', { sessionId: sessionOf(exec), for: args.for, text: args.text, ref: args.ref, selector: args.selector, url: args.url, js: args.js, status: args.status, minStatus: args.min_status, timeoutMs: args.timeout_ms, tab: args.tab }, { signal: exec?.signal })
+      return { kind: 'success', text: r.ok ? `✓ 已满足（${r.elapsedMs}ms）${r.url ? ' ' + r.url : ''}${r.status ? ' status=' + r.status : ''}` : `✗ 等待超时（${r.elapsedMs}ms）` }
+    },
+  },
+  browser_inspect: {
+    description: '检查单个元素：返回 role/name/tag/属性/矩形/可见/禁用/checked/focused/是否在密码表单内/推荐 CSS 选择器/上下文文本。ref=@eN（当前快照）或 selector=CSS。排查点击失败、生成稳定选择器时用。',
+    parameters: {
+      ref: { type: 'string', description: '@eN 引用' },
+      selector: { type: 'string', description: 'CSS 选择器（与 ref 二选一）' },
+      tab: { type: 'string' },
+    },
+    execute: async (args: any, exec: any) => {
+      const c = await clientFor(exec)
+      const r = await c.call('page.inspect', { sessionId: sessionOf(exec), ref: args.ref, selector: args.selector, tab: args.tab }, { signal: exec?.signal })
+      return { kind: 'success', text: JSON.stringify(r, null, 1) }
+    },
+  },
+  browser_trace: {
+    description: '查看本会话的操作审计 trace（JSONL）：最近 N 条（tail，默认 20），含方法/参数摘要（已脱敏）/ok/耗时/结果摘要。',
+    parameters: {
+      tail: { type: 'number', description: '最近多少条，默认 20' },
+    },
+    execute: async (args: any, exec: any) => {
+      const c = await clientFor(exec)
+      const r = await c.call('session.trace', { sessionId: sessionOf(exec), tail: args.tail ?? 20 })
+      const lines = r?.tail ?? []
+      if (!lines.length) return { kind: 'success', text: `（还没有 trace；文件：${r?.path ?? '-'}）` }
+      return { kind: 'success', text: lines.map((l: string) => {
+        try { const e = JSON.parse(l); return `${new Date(e.ts).toISOString().slice(11, 19)} ${e.ok ? '✓' : '✗'} ${e.method} ${e.durationMs ?? '?'}ms ${e.resultSummary || e.code || ''}`.trim() } catch { return l.slice(0, 200) }
+      }).join('\n') }
     },
   },
   browser_tabs: {
@@ -290,16 +327,31 @@ const tools = {
     },
   },
   browser_session: {
-    description: '会话状态：op=status(默认)|reset(关闭该会话的浏览器上下文并重置)|close。',
+    description: '会话管理：op=status(默认，状态)|reset(关闭上下文并重置；存档保留)|close|save(把 cookie/localStorage + 标签列表写入盘)|restore(从盘恢复：重建 cookie/localStorage 与标签)|forget(删除存档)。',
     parameters: {
-      op: { type: 'string', enum: ['status', 'reset', 'close'] },
+      op: { type: 'string', enum: ['status', 'reset', 'close', 'save', 'restore', 'forget'] },
     },
     execute: async (args: any, exec: any) => {
       const c = await clientFor(exec)
       const sid = sessionOf(exec)
-      if (args.op === 'reset' || args.op === 'close') {
+      const op = args.op ?? 'status'
+      if (op === 'reset' || op === 'close') {
+        // reset/close 前先自动存档（便于 restore 回来）
+        try { await c.call('session.save', { sessionId: sid }) } catch { /* ignore */ }
         await c.call('session.close', { sessionId: sid })
-        return { kind: 'success', text: args.op === 'reset' ? '会话已重置（上下文已关闭，下次工具调用会新建）' : '会话已关闭' }
+        return { kind: 'success', text: op === 'reset' ? '会话已重置（上下文已关闭；已存档，可用 browser_session({op:"restore"}) 恢复）' : '会话已关闭（已存档）' }
+      }
+      if (op === 'save') {
+        const r: any = await c.call('session.save', { sessionId: sid })
+        return { kind: 'success', text: r?.saved ? `已保存会话存档：${r.cookies} cookies，${r.origins} origins，${r.tabs} 个标签` : `保存失败：${r?.reason || r?.error || '未知'}` }
+      }
+      if (op === 'restore') {
+        const r: any = await c.call('session.restore', { sessionId: sid })
+        return { kind: 'success', text: r?.restored ? `已恢复会话：${r.tabs} 个标签，${r.cookies} cookies${r.urls?.length ? '（' + r.urls.join(', ') + '）' : ''}` : `无法恢复：${r?.reason || r?.error || '没有存档'}` }
+      }
+      if (op === 'forget') {
+        const r: any = await c.call('session.forget', { sessionId: sid })
+        return { kind: 'success', text: r?.forgotten ? '已删除会话存档（下次无法恢复）' : `没有存档可删（${r?.reason || r?.error || ''}）` }
       }
       const st = await c.sessionState(sid)
       return { kind: 'success', text: JSON.stringify(st ?? { note: '该会话还没有浏览器上下文' }) }
@@ -406,8 +458,8 @@ const PROMPT_SECTION = [
   '遇到验证码/登录风控/扫码等必须人做的事（工具返回 NEEDS_HUMAN，或快照状态头提示 needs_human）：优先调用 browser_handoff({reason, note}) —— 它会暂停并等用户在右侧「AI 浏览器」面板里直接操作（可点击/输入/滚动）后点「继续」，返回 resumed/note/elapsedMs；醒来后先 browser_snapshot 重新观察，并用 browser_events 看人类操作摘要（kind=human，不记明文）。若用户希望自己先操作，也可 browser_pause({resume:false})，然后请用户在面板点「恢复」或告知你，再用 browser_pause({resume:true, note}) 附上备注。',
 ].join('\n')
 
-function stateSection(line: string): { name: string; content: string } {
-  return { name: 'ai-browser-state', content: `## 浏览器当前状态\n${line}\n（此段为实时状态；调用 browser_snapshot 可获取详情）` }
+function stateSection(line: string): { name: string; order: number; text: string; interpolate: boolean } {
+  return { name: 'ai-browser-state', order: 10120, interpolate: false, text: `## 浏览器当前状态\n${line}\n（此段为实时状态；调用 browser_snapshot 可获取详情）` }
 }
 
 // ---------- 插件装配 ----------
@@ -531,6 +583,9 @@ function registerPanelRoutes(ctx: any): void {
               return json(200, { ok: true, ...(await c.call('policy.remember', { sessionId: s, rule, decision: null })) })
             }
             case 'closeSession': return json(200, { ok: true, ...(await c.call('session.close', { sessionId: s })) })
+            case 'saveSession': return json(200, await c.call('session.save', { sessionId: s }))
+            case 'restoreSession': return json(200, await c.call('session.restore', { sessionId: s }))
+            case 'forgetSession': return json(200, await c.call('session.forget', { sessionId: s }))
             case 'switchTab': return json(200, { ok: true, tabs: await c.call('tabs.switch', { sessionId: s, tab: body.tab }) })
             case 'closeTab': return json(200, { ok: true, tabs: await c.call('tabs.close', { sessionId: s, tab: body.tab }) })
             case 'newTab': {
@@ -601,7 +656,17 @@ export function apply(ctx: any, config: any = {}): void {
         schema: { type: 'string' },
         render: (_args: any, value: any) => {
           const text = typeof value === 'string' ? value : value?.text ?? JSON.stringify(value)
-          return [{ type: 'text', text: String(text) }]
+          const out: any[] = [{ type: 'text', text: String(text) }]
+          // 截图等工具的 image 元信息：若宿主渲染层支持 image 块（DSH 新版），附上；不支持则无感忽略。
+          // 用环境变量 AIB_INLINE_IMAGES=1 显式开启（默认不内联，避免 token 爆炸）。
+          if (value && value.image && process.env.AIB_INLINE_IMAGES === '1') {
+            try {
+              const { readFileSync } = require('node:fs') as typeof import('node:fs')
+              const b64 = readFileSync(value.image.path).toString('base64')
+              out.push({ type: 'image', mimeType: value.image.mime || 'image/png', data: b64, dataUrl: `data:${value.image.mime || 'image/png'};base64,${b64}` })
+            } catch { /* ignore */ }
+          }
+          return out
         },
       },
       execute: async (args: any, exec: any) => def.execute(args, exec),
@@ -654,7 +719,8 @@ export function apply(ctx: any, config: any = {}): void {
     const assembled = await next()
     let sections = [...(assembled?.sections ?? [])]
     sections = sections.filter((s: any) => s?.name !== 'ai-browser' && s?.name !== 'ai-browser-state')
-    sections.push({ name: 'ai-browser', content: PROMPT_SECTION })
+    // DSH 0.3 的 PromptPresentation 段结构是 { name, order, text }（不是 content）；缺 text 会在 interpolate 时抛 "reading 'indexOf'"
+    sections.push({ name: 'ai-browser', order: 10110, interpolate: false, text: PROMPT_SECTION })
     const sid = context?.agent?.session?.id ? String(context.agent.session.id) : ''
     if (sid && rpc) {
       try {

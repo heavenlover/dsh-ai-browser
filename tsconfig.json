@@ -7,6 +7,10 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "paths": {
+      "@dsh-ai-browser/protocol": ["./packages/protocol/src/index.ts"],
+      "@dsh-ai-browser/client": ["./packages/client/src/index.ts"]
+    },
     "types": ["bun"]
   },
   "include": ["packages/*/src/**/*.ts", "tests/**/*.ts"]

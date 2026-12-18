@@ -11,7 +11,7 @@
  *
  * 事件都给 seq 单调递增，browser_events({since}) 返回增量。
  */
-import type { PwCdp } from '../kernel/kernel.ts'
+import type { PwCdp } from './kernel/kernel.ts'
 
 export interface JournalEntry {
   seq: number

@@ -14,7 +14,8 @@ import { createHash } from 'node:crypto'
 import type { Detail, Snapshot } from '@dsh-ai-browser/protocol'
 import { BrowserError, ErrorCodes } from '@dsh-ai-browser/protocol'
 import { INJECT_FN, type RawElement, type RefEntry } from './inject.ts'
-import type { PwCdp, PwPage } from './kernel/kernel.ts'
+import type { PwCdp, PwPage } from '../kernel/kernel.ts'
+import { collectOopifElements, frameKey, framePathOf } from './oopif.ts'
 
 export const WORLD_NAME = 'dsh-aib'
 export const DEFAULT_BUDGET = 8192
@@ -87,7 +88,7 @@ export async function getFrames(cdp: PwCdp): Promise<FrameInfo[]> {
 }
 
 /** 在 frame 中确保隔离世界存在并执行 INJECT_FN。返回描述符列表（空数组表示该 frame 不可注入）。 */
-export async function collectFrameElements(cdp: PwCdp, frameId: string, gen = 0): Promise<{ elements: RawElement[]; worldId: number } | undefined> {
+export async function collectFrameElements(cdp: PwCdp, frameId: string, gen = 0, stamp = true): Promise<{ elements: RawElement[]; worldId: number } | undefined> {
   let worldId: number
   try {
     const res = (await cdp.send('Page.createIsolatedWorld', {
@@ -101,7 +102,7 @@ export async function collectFrameElements(cdp: PwCdp, frameId: string, gen = 0)
   }
   try {
     const res = (await cdp.send('Runtime.evaluate', {
-      expression: `(${INJECT_FN})(${gen})`,
+      expression: `(${INJECT_FN})(${gen}, ${stamp !== false})`,
       contextId: worldId,
       returnByValue: true,
       awaitPromise: false,
@@ -186,12 +187,14 @@ function shortHref(href: string): string {
 export interface ModelElement extends RawElement {
   frameId: string
   framePath: string
+  /** OOPIF（跨域 iframe）的本地 frame key；同进程 iframe 为 undefined。 */
+  frameKey?: string
 }
 
 export function buildModel(
   elements: ModelElement[],
   opts: { detail: Detail; within?: string; budget: number; previous?: SnapshotState; cursor?: string },
-): { refs: Map<string, RefEntry>; byKey: Map<string, RefEntry[]>; list: RefEntry[]; text: string; truncated: boolean; elementCount: number } {
+): { refs: Map<string, RefEntry>; byKey: Map<string, RefEntry[]>; list: RefEntry[]; text: string; truncated: boolean; elementCount: number; bytes: number; cursor?: string; folded: number } {
   const refs = new Map<string, RefEntry>()
   const byKey = new Map<string, RefEntry[]>()
   const list: RefEntry[] = []
@@ -212,7 +215,7 @@ export function buildModel(
     n++
     const ref = `@e${n}`
     const key = elementKey(e)
-    const entry: RefEntry = { ref, idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key, rect: e.rect }
+    const entry: RefEntry = { ref, idx: e.i, role: e.role, name: e.name, frameId: e.frameId, framePath: e.framePath, key, rect: e.rect, ...(e.frameKey ? { frameKey: e.frameKey } : {}) }
     refs.set(ref, entry)
     list.push(entry)
     const arr = byKey.get(key) ?? []
@@ -227,7 +230,7 @@ export function buildModel(
     const w = refs.get(opts.within)
     if (!w) throw new BrowserError(ErrorCodes.STALE_REF, `当前快照里没有 ${opts.within}；请先调用 browser_snapshot 重新观察`)
     const ownerOf = new Map<number, number | undefined>()
-    for (const e of elements) if (e.frameId === w.frameId) ownerOf.set(e.i, e.owner)
+    for (const e of elements) if (e.frameId === w.frameId && (e.frameKey ?? '') === (w.frameKey ?? '')) ownerOf.set(e.i, e.owner)
     const inSubtree = (idx: number): boolean => {
       let cur = ownerOf.get(idx)
       const seen = new Set<number>()
@@ -240,22 +243,22 @@ export function buildModel(
     }
     const hasOwnerInfo = ownerOf.size > 0 && [...ownerOf.values()].some((v) => v !== undefined)
     if (hasOwnerInfo) {
-      visible = list.filter((r) => r.frameId === w.frameId && (r.idx === w.idx || inSubtree(r.idx)))
+      visible = list.filter((r) => r.frameId === w.frameId && (r.frameKey ?? '') === (w.frameKey ?? '') && (r.idx === w.idx || inSubtree(r.idx)))
     } else {
-      visible = list.filter((r) => r.frameId === w.frameId && r.idx >= w.idx && r.idx <= w.idx + 60)
+      visible = list.filter((r) => r.frameId === w.frameId && (r.frameKey ?? '') === (w.frameKey ?? '') && r.idx >= w.idx && r.idx <= w.idx + 60)
     }
   }
 
   // 渲染为逐行文本（与 visible 一一对应，便于 cursor 续读）
   const byKey2 = new Map<string, ModelElement>()
-  for (const e of elements) byKey2.set(`${e.frameId}\u0000${e.i}`, e)
+  for (const e of elements) byKey2.set(`${e.frameId}\u0000${e.frameKey ?? ''}\u0000${e.i}`, e)
   // 大列表折叠：同一 frame 内连续同角色（link/listitem/option/row/menuitem）超过 FOLD_KEEP+5 条时，
   // 只保留前 FOLD_KEEP 条 + “… 折叠 N 条同类”一行 + 最后一条。折叠只影响渲染，ref 仍完整（折叠掉的也能直接引用）。
   const FOLD_KEEP = 20
   const FOLD_ROLES = new Set(['link', 'listitem', 'option', 'row', 'menuitem'])
   let folded = 0
   const lines: string[] = []
-  const lineOf = (x: RefEntry) => ' ' + renderEntry(x, byKey2.get(`${x.frameId}\u0000${x.idx}`), opts.detail)
+  const lineOf = (x: RefEntry) => ' ' + renderEntry(x, byKey2.get(`${x.frameId}\u0000${x.frameKey ?? ''}\u0000${x.idx}`), opts.detail)
   let vi = 0
   while (vi < visible.length) {
     const r = visible[vi]
@@ -344,7 +347,7 @@ export async function buildStatusLine(page: PwPage, extra: { paused?: boolean; t
     focus = await page.evaluate(() => {
       const el = document.activeElement
       if (!el || el === document.body || el === document.documentElement) return ''
-      const name = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.innerText || el.id || '').trim().replace(/s+/g, ' ').slice(0, 40)
+      const name = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || (el as HTMLElement).innerText || el.id || '').trim().replace(/s+/g, ' ').slice(0, 40)
       return `${el.tagName.toLowerCase()}${name ? ' ' + JSON.stringify(name) : ''}`
     }).then((v: any) => String(v ?? ''))
   } catch { /* ignore */ }
@@ -383,10 +386,14 @@ function detectHumanHint(): string {
   return ''
 }
 
+function frameDepth(f: any): number {
+  try { let d = 0, cur = f; const main = f.page().mainFrame(); while (cur && cur !== main) { d++; cur = cur.parentFrame() } return d } catch { return 1 }
+}
+
 /** 采集整个页面的模型（所有 frame）。 */
 export async function collectPageModel(
   ctx: CollectContext,
-  opts: { maxFrames?: number; gen?: number } = {},
+  opts: { maxFrames?: number; gen?: number; stamp?: boolean } = {},
 ): Promise<{ elements: ModelElement[]; frames: FrameInfo[]; isolatedWorlds: Map<string, number> }> {
   const frames = await getFrames(ctx.cdp)
   const elements: ModelElement[] = []
@@ -394,7 +401,7 @@ export async function collectPageModel(
   const main = frames.find((f) => f.depth === 0) ?? frames[0]
   for (const f of frames.slice(0, opts.maxFrames ?? 20)) {
     if (f.url.startsWith('about:') && f.depth > 0) continue
-    const res = await collectFrameElements(ctx.cdp, f.frameId, opts.gen ?? 0)
+    const res = await collectFrameElements(ctx.cdp, f.frameId, opts.gen ?? 0, opts.stamp !== false)
     if (!res) continue
     isolatedWorlds.set(f.frameId, res.worldId)
     const framePath = f.frameId === main?.frameId ? '' : f.frameId
@@ -402,6 +409,28 @@ export async function collectPageModel(
       elements.push({ ...el, frameId: f.frameId, framePath })
     }
   }
+  // 跨域 iframe（OOPIF）：主 CDP 的 frameTree 看不到它们，用 Playwright frame 句柄采集。
+  // 判定：page.frames() 里名字/url 与已采集 frameTree 条目不匹配的（且不是主 frame）视为 OOPIF。
+  try {
+    const treeKeys = new Set(frames.map((fr) => (fr.url || '') + '|' + (fr.name ?? '') + '|' + fr.depth))
+    const seen = new Set<string>()
+    for (const f of ctx.page.frames()) {
+      if (f === ctx.page.mainFrame()) continue
+      const url = String(f.url() || '')
+      if (url.startsWith('about:blank')) continue
+      const name = String(f.name() || '')
+      if (treeKeys.has(url + '|' + name + '|' + frameDepth(f))) continue // 已在主 CDP 采集（同进程 iframe）
+      const key = frameKey(f)
+      if (seen.has(key)) continue
+      const els = await collectOopifElements(f, opts.gen ?? 0, opts.stamp !== false)
+      if (!els.length) continue
+      seen.add(key)
+      const fpath = framePathOf(f)
+      for (const el of els) {
+        elements.push({ ...el, frameId: `oo:${key}`, framePath: `[iframe ${fpath}]`, frameKey: key })
+      }
+    }
+  } catch { /* OOPIF 采集失败不影响主流程 */ }
   return { elements, frames, isolatedWorlds }
 }
 

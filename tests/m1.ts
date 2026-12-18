@@ -135,11 +135,18 @@ async function main() {
     const addRef = spa.text.match(/@e\d+ button "添加条目"/)?.[0].split(' ')[0]
     const a1 = await call('page.act', { steps: [{ type: 'click', ref: addRef }] })
     check('SPA 点击后出现「第 1 条」', JSON.stringify(a1.diff ?? {}).includes('第 1 条') || /第 1 条/.test(a1.text ?? ''), { diff: a1.diff, text: (a1.text ?? '').slice(0, 200) })
-    // 再点一次同一个 ref（重渲染后旧 ref 已失效；页面里「添加条目」按钮唯一存在 → 应重绑成功）
-    const a2 = await call('page.act', { steps: [{ type: 'click', ref: addRef }] })
-    check('重渲染后旧 ref 唯一重绑成功', a2.ok === true && a2.steps[0].rebound === true, a2.steps)
-    const a3 = await call('page.act', { steps: [{ type: 'click', ref: addRef }] })
-    check('连续重绑仍可用', a3.ok === true, a3.steps)
+    // 新快照已重新编号：继续操作必须用 a1 返回的新 ref（旧 ref 已失效，不能再悄悄命中同序号的另一个元素）
+    const addRef2 = a1.text?.match(/@e\d+ button "添加条目"/)?.[0].split(' ')[0]
+    check('新快照给出按钮的新 ref（与旧 ref 不同）', !!addRef2 && addRef2 !== addRef, { addRef, addRef2 })
+    const a2 = await call('page.act', { steps: [{ type: 'click', ref: addRef2 }] })
+    check('用新快照 ref 继续点击成功', a2.ok === true && (/第 2 条/.test(JSON.stringify(a2.diff ?? {})) || /第 2 条/.test(a2.text ?? '')), a2.steps)
+    // 真正的唯一重绑：快照之后、动作之前整页重渲染，旧节点带 gen 失效 → 同名按钮唯一 → 重绑成功
+    const spa2 = await call('session.snapshot', { detail: 'outline' })
+    const btnRef = spa2.text.match(/@e\d+ button "添加条目"/)?.[0].split(' ')[0]
+    await call('page.eval', { code: 'render()', approved: true })
+    const a3 = await call('page.act', { steps: [{ type: 'click', ref: btnRef }] })
+    check('重渲染后旧 ref 唯一重绑成功', a3.ok === true && a3.steps[0].rebound === true, a3.steps)
+    check('重绑点到了正确的按钮（第 3 条）', /第 3 条/.test(JSON.stringify(a3.diff ?? {})) || /第 3 条/.test(a3.text ?? ''), a3.diff)
 
     console.log('8) 弹窗自动接受')
     const sw = await call('page.open', { url: `${fx.url}/dialog` })
@@ -151,10 +158,26 @@ async function main() {
     console.log('9) 下载')
     const dl = await call('page.open', { url: `${fx.url}/download` })
     const dlref = dl.text.match(/@e\d+ link "下载文件"/)?.[0].split(' ')[0]
-    const dlr = await call('page.act', { steps: [{ type: 'click', ref: dlref }], settle: 'none', timeoutMs: 8000 })
+    // v0.4 起下载链接触发确认闸门：挂起 page.act，由另一连接批准后同一次 act 继续
+    const { client: dlApprover } = await connect({ home: HOME, noSpawn: true })
+    const dlP = call('page.act', { steps: [{ type: 'click', ref: dlref }], settle: 'none', timeoutMs: 15000 })
+    let dlReq: any
+    for (let i = 0; i < 80 && !dlReq; i++) {
+      await sleep(100)
+      const pg = await dlApprover.call('policy.get', { sessionId: S })
+      dlReq = pg.pendingConfirms?.find((r: any) => r.rule === 'download')
+    }
+    check('下载链接触发确认（download）', dlReq?.rule === 'download', dlReq)
+    if (dlReq) await dlApprover.call('confirm.respond', { sessionId: S, requestId: dlReq.requestId, approve: true })
+    const dlr = await dlP
+    dlApprover.close()
     await sleep(1500)
     const dlDiff = dlr.diff?.download
     check('下载被记录（diff 或 events）', !!dlDiff || /下载|download/.test(JSON.stringify(dlr)), dlr.diff)
+    const dlList = await call('page.downloads', { limit: 5 })
+    const doneItem = (dlList.items ?? []).find((it: any) => it.state === 'done')
+    check('下载记录出现已完成条目（page.downloads）', (dlList.items ?? []).length > 0 && !!doneItem, dlList)
+    check('下载记录包含本地路径', !!(doneItem?.path && existsSync(doneItem.path)), doneItem)
     if (dlDiff) check('下载文件存在', existsSync(dlDiff.path), dlDiff.path)
 
     console.log('10) 越权与策略拒绝')

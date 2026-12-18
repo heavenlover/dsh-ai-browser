@@ -612,9 +612,16 @@ window.__ModuleLoader__.load({
         // 错误
         error ? h('div', { className: 'aib-err', role: 'alert' }, h('span', { style: { flex: 1 } }, error), h('button', { className: 'aib-btn ghost', onClick: () => setError('') }, '关闭')) : null,
         !exists ? h('div', { className: 'aib-empty' },
-          h('h4', null, '这个会话还没有浏览器'),
-          h('p', null, '当 AI 调用 browser_open 等工具后，这里会出现实时画面、标签页与操作时间线。'),
-          h('p', { style: { color: 'var(--aib-faint)' } }, '你也可以在对话里说「打开 example.com」。'),
+          h('h4', null, state && state.restorable ? '会话已保存，可恢复' : '这个会话还没有浏览器'),
+          state && state.restorable
+            ? h(React.Fragment, null,
+                h('p', null, '上次关闭时已自动存档 cookie / localStorage 与标签页。'),
+                h('div', { style: { display: 'flex', gap: 6 } },
+                  h('button', { className: 'aib-btn primary', onClick: () => cmd('restoreSession') }, h(Ic, { path: ICON.reload, size: 12 }), '恢复会话'),
+                  h('button', { className: 'aib-btn ghost', onClick: () => cmd('forgetSession') }, '删除存档')))
+            : h(React.Fragment, null,
+                h('p', null, '当 AI 调用 browser_open 等工具后，这里会出现实时画面、标签页与操作时间线。'),
+                h('p', { style: { color: 'var(--aib-faint)' } }, '你也可以在对话里说「打开 example.com」。')),
         ) : tabs.length === 0 ? h('div', { className: 'aib-empty' },
           h('h4', null, '没有打开的标签页'),
           h('p', null, '所有标签页都已关闭。让 AI 调用 browser_open，或点下面的按钮新建一个。'),

@@ -143,7 +143,7 @@ const pages: Record<string, string> = {
 
 
 
-const server = Bun.serve({
+const server: ReturnType<typeof Bun.serve> = Bun.serve({
   hostname: '127.0.0.1',
   port: PORT,
   fetch(req) {
@@ -153,6 +153,15 @@ const server = Bun.serve({
     }
     if (u.pathname === '/file.txt') {
       return new Response('hello from ai-browser fixture\n', { headers: { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="hello.txt"' } })
+    }
+    // 跨域 iframe（OOPIF）夹具：宿主用 127.0.0.1，iframe 用 localhost（不同 origin → 独立 renderer 进程）
+    if (u.pathname === '/oopif' || u.pathname === '/oopif-inner') {
+      const port = server.port
+      const origin = `http://localhost:${port}`
+      if (u.pathname === '/oopif') {
+        return new Response(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夹具：跨域 iframe</title></head><body><h1>外页</h1><iframe id="f" name="inn" src="${origin}/oopif-inner" width="420" height="220" style="border:1px solid #999"></iframe><p id="outer-out">外页状态：初始</p></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+      }
+      return new Response(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夹具：跨域子页</title></head><body style="margin:8px"><h2>跨域子页</h2><button id="b" onclick="document.getElementById('out').textContent='内层已点击'">内层按钮</button><input id="i" placeholder="内层输入" aria-label="内层输入框"><p id="out">内层状态：初始</p></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } })
     }
     const body = pages[u.pathname]
     if (!body) return new Response('not found', { status: 404 })

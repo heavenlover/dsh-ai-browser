@@ -21,6 +21,8 @@ import { appendTrace } from './trace.ts'
 const TRACED_METHODS = new Set([
   'page.open', 'page.act', 'page.read', 'page.shot', 'page.wait', 'page.eval', 'page.net', 'page.find',
   'session.snapshot', 'session.pause', 'session.resume', 'session.close', 'tabs.new', 'tabs.close', 'tabs.switch',
+  'page.input', 'page.nav', 'page.handoff', 'page.downloads', 'page.inspect',
+  'session.save', 'session.restore', 'session.forget',
 ])
 
 function summarize(result: any): string {
@@ -36,10 +38,22 @@ function summarize(result: any): string {
   if (result.text && typeof result.text === 'string') bits.push(`text=${result.text.length}字符`)
   if (result.path) bits.push(`path=${String(result.path).slice(0, 120)}`)
   if (result.steps) bits.push(`steps=${result.steps.length}`)
+  if (result.diff && typeof result.diff === 'object') {
+    const d = result.diff
+    const db: string[] = []
+    if (d.url) db.push('url')
+    if (d.title) db.push('title')
+    if (d.appeared?.length) db.push('appeared=' + d.appeared.length)
+    if (d.disappeared?.length) db.push('disappeared=' + d.disappeared.length)
+    if (d.addedText?.length) db.push('addedText=' + d.addedText.length)
+    if (d.dialog) db.push('dialog')
+    if (d.download) db.push('download')
+    if (db.length) bits.push('diff=' + db.join(','))
+  }
   return bits.join(' ').slice(0, 300)
 }
 
-const VERSION = '0.3.0'
+const VERSION = '0.4.0'
 
 interface RpcRequest {
   id?: string | number
@@ -307,10 +321,13 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
       return { query: r.query, matches: r.matches, sid: r.sid }
     }
     case 'page.shot': {
-      return await (manager as any).shot(p.sessionId, { ref: p.ref, fullPage: p.fullPage, annotate: p.annotate, tab: p.tab })
+      return await (manager as any).shot(p.sessionId, { ref: p.ref, fullPage: p.fullPage, annotate: p.annotate, clip: p.clip, grid: p.grid, zoom: p.zoom, quality: p.quality, tab: p.tab })
+    }
+    case 'page.inspect': {
+      return await (manager as any).inspect(p.sessionId, { ref: p.ref, selector: p.selector, tab: p.tab })
     }
     case 'page.wait': {
-      return await (manager as any).wait(p.sessionId, { for: p.for, text: p.text, ref: p.ref, timeoutMs: p.timeoutMs, tab: p.tab })
+      return await (manager as any).wait(p.sessionId, { for: p.for, text: p.text, ref: p.ref, selector: p.selector, url: p.url, js: p.js, status: p.status, minStatus: p.minStatus, timeoutMs: p.timeoutMs, tab: p.tab })
     }
     case 'page.eval': {
       const code = String(p.code ?? '')
@@ -327,24 +344,23 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
       const { traceInfo, readTraceTail } = await import('./trace.ts')
       const info = traceInfo(p.sessionId)
       return p.tail ? { ...info, tail: readTraceTail(p.sessionId, p.tail) } : info
-    }
-    case 'screencast.start': {
-      const t = await manager.screencastStart(p.sessionId, p.tab)
+    }    case 'screencast.start': {
+      const t = await (manager as any).screencastStart(p.sessionId, p.tab)
       return { ok: true, active: t.screencast.active, refCount: t.screencast.refCount, seq: t.screencast.seq, lastError: t.screencast.lastError }
     }
     case 'screencast.stop': {
-      const t = await manager.screencastStop(p.sessionId, p.tab)
+      const t = await (manager as any).screencastStop(p.sessionId, p.tab)
       return { ok: true, active: t.screencast.active, refCount: t.screencast.refCount }
     }
     case 'screencast.frame': {
-      const t = manager.screencastFrame(p.sessionId, p.tab)
+      const t = (manager as any).screencastFrame(p.sessionId, p.tab)
       return t
     }
     case 'session.timeline': {
-      return manager.timeline(p.sessionId, Number(p.since ?? 0), Number(p.limit ?? 50))
+      return (manager as any).timeline(p.sessionId, Number(p.since ?? 0), Number(p.limit ?? 50))
     }
     case 'panel.state': {
-      return manager.panelState(p.sessionId)
+      return (manager as any).panelState(p.sessionId)
     }
     case 'page.input': {
       return await (manager as any).input(p.sessionId, { tab: p.tab, events: p.events })
@@ -355,6 +371,15 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     case 'page.handoff': {
       // 长等待（默认 300s）：取消/客户端断开不应丢掉挂起状态，由超时或 resume 收尾
       return await (manager as any).handoff(p.sessionId, { reason: p.reason, note: p.note, timeoutMs: p.timeoutMs })
+    }
+    case 'session.save': {
+      return await (manager as any).saveSession(p.sessionId)
+    }
+    case 'session.restore': {
+      return await (manager as any).restoreSession(p.sessionId)
+    }
+    case 'session.forget': {
+      return (manager as any).forgetSession(p.sessionId)
     }
     case 'session.consumeResumeNote': {
       return { note: (manager as any).consumeResumeNote(p.sessionId) }
