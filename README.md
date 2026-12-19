@@ -161,7 +161,7 @@ bun run build:plugin
 # daemon 日志（stderr）
 bun run packages/daemon/src/main.ts            # 前台跑，看日志
 
-# 数据目录（默认 .data/；AIB_HOME 可覆盖）
+# 数据目录（默认 <root>/.data；AIB_HOME 可覆盖；本机 root = ~/.dsh/ai-browser）
 ls .data/  # daemon.json（pid/port/token） daemon.error.json（启动失败原因） shots/ traces/ downloads/ tmp/
 
 # 已运行的 daemon 信息
@@ -283,14 +283,36 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
   - id: ai-browser
     name: dsh-ai-browser
     config:
-      root: <repo>        # 让 daemon 找到 .browsers 与 node_modules/playwright-core；数据落在 <root>/.data
+      root: C:/Users/heaven/.dsh/ai-browser   # 运行时根：含 browsers/ node_modules/ .data/
   ```
 - 安装：用 DSH 自带 pnpm（`~/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/{node,pnpm}`）`pnpm install --prefer-offline`（pnpm 用硬链接 → 以后 `bun run build:plugin` 重建直接反映到 profile 副本）。
 - **重启 DSH Desktop**（或插件开关关掉再开）加载。
 - 验证：会话里调 `browser_open({url})`；右侧栏（Better Sidebar）的 `+` 新标签页里有「AI 浏览器」卡片（左侧栏标签标题带状态点）。
 - 卸载：删 `cordis.patch.yml` 的 ai-browser 项、`package.json` 的依赖与 bundle、`pnpm install`，重启 DSH。
 
-> 本机 `~/.dsh/ai-browser/` 还有 `browsers` 与 `node_modules` 两个 junction 指向仓库（内核/依赖候选），一般不用管。
+### 运行时数据目录（v0.9 搬离代码仓库）
+
+**运行时一切东西都在 `~/.dsh/ai-browser/`**（不再放代码仓库），代码仓库里只留源码 + junction：
+
+```
+~/.dsh/ai-browser/
+├─ browsers/            # 内核（chromium-1259 + chromium_headless_shell-1259）975MB
+├─ node_modules/        # 依赖（playwright-core / typescript / ws…）
+├─ .data/               # 数据：daemon.json / daemon.error.json / sessions / shots / traces / downloads / exports / reports / tmp
+└─ tools/               # bun.exe/node.exe 副本、bun-cache、probe-spa.ts
+
+<repo>/（代码仓库，git 跟踪的源码）
+├─ packages/  tests/  docs/  package.json  bun.lock  tsconfig.json  …
+├─ .browsers    → junction → ~/.dsh/ai-browser/browsers
+└─ node_modules → junction → ~/.dsh/ai-browser/node_modules
+```
+
+- 仓库里的 `.browsers` / `node_modules` 是 **junction**（指向 `~/.dsh/ai-browser/`），所以工作区的 `bun run test` / `tsc` 照常可用。
+- 测试自己的隔离数据仍然写到 `<repo>/.data`（测试会自建/自清，与真实数据无关）。
+- `~/.dsh/ai-browser/node_modules/playwright-core` 与 `ws` 是指向 `.bun/…` 的 junction（bun install 后重建过）；`dsh-ai-browser` 与 `@dsh-ai-browser/client` 是指向仓库 `packages/` 的 junction。
+- 重建依赖：在仓库 `bun install`（经 junction 写进 `~/.dsh/ai-browser/node_modules`）。
+- 重装内核：用 playwright-core CLI `PLAYWRIGHT_BROWSERS_PATH=~/.dsh/ai-browser/browsers … install chromium-headless-shell`（本机 `%TEMP%` ACL 坏了→ `TEMP=` 指到可写目录）。
+- `.tools`（v0.3 worktree 基线副本）已删，内容挪到 `~/.dsh/ai-browser/tools/`。
 
 ---
 
