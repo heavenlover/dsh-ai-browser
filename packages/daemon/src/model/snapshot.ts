@@ -53,6 +53,10 @@ export interface SnapshotState {
   /** 本次渲染被折叠掉的条目数（大列表）。 */
   folded?: number
   status: string
+  /** 渲染前的完整行（不含预算截断）：delta 模式对比用。 */
+  lines?: string[]
+  /** delta 模式对比结果（有值说明本次是 delta 输出）。 */
+  delta?: { kind: 'full' | 'unchanged' | 'delta'; changes?: Array<{ op: 'add' | 'remove' | 'replace'; line: string; old?: string }>; removed?: string[]; added?: string[] }
 }
 
 export interface CollectContext {
@@ -286,15 +290,64 @@ export function buildModel(
     if (Number.isFinite(n) && n >= 0) startLine = Math.min(n, lines.length)
   }
   const restLines = lines.slice(startLine)
+
+  // delta 模式（browser_snapshot delta=true）：对比上一次快照的行，只输出变化（add / remove / replace）。
+  // 取空：上一次不同 detail / 页面换了 URL / 无上一次 → 退回全量。
+  let delta: { kind: 'full' | 'unchanged' | 'delta'; changes?: Array<{ op: 'add' | 'remove' | 'replace'; line: string }>; removed?: string[]; added?: string[] } | undefined
+  const deltaWanted = (opts as any).delta === true
+  const prevLines: string[] | undefined = (opts.previous as any)?.lines
+  if (deltaWanted && opts.previous && Array.isArray(prevLines) && opts.previous.url === (opts as any).__url && opts.previous.detail === opts.detail && !opts.within && !opts.cursor && startLine === 0) {
+    const prevArr = prevLines
+    const curArr = lines
+    // 简单前缀/后缀对齐：中间不同的块记为 remove（旧）/ add（新）
+    let pfx = 0
+    while (pfx < prevArr.length && pfx < curArr.length && prevArr[pfx] === curArr[pfx]) pfx++
+    let sfx = 0
+    while (sfx < prevArr.length - pfx && sfx < curArr.length - pfx && prevArr[prevArr.length - 1 - sfx] === curArr[curArr.length - 1 - sfx]) sfx++
+    const removed = prevArr.slice(pfx, prevArr.length - sfx)
+    const added = curArr.slice(pfx, curArr.length - sfx)
+    if (!removed.length && !added.length) {
+      delta = { kind: 'unchanged' }
+    } else {
+      const changes: Array<{ op: 'add' | 'remove' | 'replace'; line: string }> = []
+      const n = Math.max(removed.length, added.length)
+      for (let i = 0; i < n; i++) {
+        if (i < removed.length && i < added.length && removed[i] !== added[i]) changes.push({ op: 'replace', line: added[i], old: removed[i] } as any)
+        else if (i < removed.length) changes.push({ op: 'remove', line: removed[i], old: removed[i] } as any)
+        else changes.push({ op: 'add', line: added[i], old: '' } as any)
+      }
+      delta = { kind: 'delta', changes, removed, added }
+    }
+  }
+
   const full = restLines.join('\n')
-  const { text, truncated, bytes } = truncateAtBoundary(full, opts.budget)
+  const { text, truncated, bytes } = delta && delta.kind !== 'full'
+    ? renderDeltaText(delta, lines, opts.budget)
+    : truncateAtBoundary(full, opts.budget)
   let cursor: string | undefined
-  if (truncated) {
+  if (truncated && !(delta && delta.kind !== 'full')) {
     // 截断发生在第 k 行之后：找到 text 中最后一个换行的行下标
     const kept = text.split('\n').length
     cursor = Buffer.from(String(startLine + kept), 'utf8').toString('base64')
   }
-  return { refs, byKey, list, text, truncated, bytes, cursor, startLine, totalLines: lines.length, elementCount: visible.length, folded } as any
+  return { refs, byKey, list, text, truncated, bytes, cursor, startLine, totalLines: lines.length, elementCount: visible.length, folded, lines, delta } as any
+}
+
+/** delta 模式的文本渲染：unchanged → 一行提示；delta → 变化列表（带 @eN 引用的完整行）。 */
+function renderDeltaText(delta: any, allLines: string[], budget: number): { text: string; truncated: boolean; bytes: number } {
+  if (delta.kind === 'unchanged') {
+    const t = '（与上次快照相同，无变化）'
+    return { text: t, truncated: false, bytes: Buffer.byteLength(t, 'utf8') }
+  }
+  const out: string[] = [`（delta：仅列出与上次快照的差异；共 ${allLines.length} 行，当前完整快照可用 browser_snapshot 重新获取）`]
+  for (const c of delta.changes as Array<{ op: string; line: string }>) {
+    if (c.op === 'add') out.push(`+ ${c.line}`)
+    else if (c.op === 'remove') out.push(`- ${c.line}`)
+    else out.push(`~ ${c.line}`)
+  }
+  const full = out.join('\n')
+  const r = truncateAtBoundary(full, budget)
+  return { text: r.text, truncated: r.truncated, bytes: r.bytes }
 }
 
 function renderEntry(r: RefEntry, e: ModelElement | undefined, detail: Detail): string {
@@ -442,6 +495,17 @@ export async function collectPageModel(
   return { elements, frames, isolatedWorlds }
 }
 
+/** buildModel 的选项（delta 模式另外带 previous / __url）。 */
+function buildOptsWithDelta(ctx: any, detail: Detail): any {
+  const o: any = { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor }
+  if (ctx.delta === true && ctx.previous) {
+    let curUrl = ''
+    try { curUrl = ctx.page.url() } catch { /* ignore */ }
+    o.delta = true; o.__url = curUrl
+  }
+  return o
+}
+
 /** 完整快照流程：采集 → 分配 ref → 渲染 → 返回 SnapshotState。 */
 export async function takeSnapshot(
   ctx: Omit<CollectContext, 'sid' | 'detail'> & { detail?: Detail; within?: string; budget?: number; cursor?: string },
@@ -450,7 +514,7 @@ export async function takeSnapshot(
   const sid = nextSid()
   const gen = ctx.cursor ? (ctx.previous?.gen ?? nextGen()) : nextGen()
   const { elements, frames, isolatedWorlds } = await collectPageModel({ ...ctx, sid, detail }, { gen })
-  const built = buildModel(elements, { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor })
+  const built = buildModel(elements, buildOptsWithDelta(ctx, detail))
   let url = ''
   try {
     url = ctx.page.url()
@@ -479,6 +543,8 @@ export async function takeSnapshot(
     bytes: built.bytes,
     folded: (built as any).folded,
     status,
+    lines: (built as any).lines,
+    delta: (built as any).delta,
   }
 }
 
@@ -512,7 +578,7 @@ export async function takeSnapshotWithElements(
   const sid = nextSid()
   const gen = ctx.cursor ? (ctx.previous?.gen ?? nextGen()) : nextGen()
   const { elements, frames, isolatedWorlds } = await collectPageModel({ ...ctx, sid, detail }, { gen })
-  const built = buildModel(elements, { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor })
+  const built = buildModel(elements, buildOptsWithDelta(ctx, detail))
   let url = ''
   try { url = ctx.page.url() } catch { /* ignore */ }
   let title = ''
@@ -524,6 +590,7 @@ export async function takeSnapshotWithElements(
     refs: built.refs, byKey: built.byKey, isolatedWorlds, frames,
     text: built.text, truncated: built.truncated, cursor: (built as any).cursor, elementCount: built.elementCount,
     bytes: built.bytes ?? Buffer.byteLength(built.text, 'utf8'), folded: (built as any).folded, status,
+    lines: (built as any).lines, delta: (built as any).delta,
   }
   return { snap, elements }
 }

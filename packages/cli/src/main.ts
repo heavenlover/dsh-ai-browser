@@ -28,6 +28,19 @@ function usage(): never {
   aib nav goto <url> | back | forward | reload
   aib inspect <@eN|CSS>
   aib trace [--tail N]
+  aib console [--level error,warning] [--since N] [--limit N] [--clear]   (DevTools Console)
+  aib dom <html|styles|rules|outline> <@eN|CSS> [--depth N]              (DevTools Elements)
+  aib storage [cookies|local|session] [--op set --kind local --key K --value V --approved]  (DevTools Application)
+  aib perf [metrics|navigation|resources] [--top N]                      (DevTools Performance)
+  aib assert <json>      例如: aib assert '{"text":"欢迎","selector":"#ok","visible":true}'
+  aib env <json>         例如: aib env '{"viewport":{"width":480,"height":800},"color_scheme":"dark"}'
+  aib net [list|detail <id> [--with-body]|block <p>|unblock <p>|mock <p> --body B [--status N]|unmock <p>|rewrite <p> --url U]
+  aib pdf [--format A4] [--landscape]
+  aib forms [list|validate] | forms fill '<json values>'
+  aib extract <jsonld|meta|feeds|tables|table|fields> [--index N] [--fields JSON] [--within CSS] [--save [name]] [--format json|csv]
+  aib pick <x> <y>       元素拾取（面板同款）：返回 @eN / 选择器
+  aib highlight <css|@eN> [--label L] [--ttl ms]   面板画面上框出元素（browser_highlight）
+  aib ask <question> [--options a,b,c] [--multi] [--answer <choice>]   向面板提问（无面板时需 --answer 直接应答）
   aib status
   aib eval <js>
 
@@ -189,6 +202,91 @@ async function main(): Promise<void> {
         const r: any = await client.call('session.trace', { sessionId: SESSION, tail })
         console.log(`# ${r.path} (${r.entries} entries, ${r.bytes} bytes)`)
         for (const l of r.tail || []) console.log(l)
+        break
+      }
+      case 'console': {
+        const r: any = await client.call('page.console', { sessionId: SESSION, level: argValue(argv, '--level'), since: argValue(argv, '--since') ? Number(argValue(argv, '--since')) : undefined, limit: argValue(argv, '--limit') ? Number(argValue(argv, '--limit')) : undefined, clear: argv.includes('--clear') })
+        for (const e of r.items ?? []) console.log(`#${e.seq} [${e.level}] ${e.text}${e.loc ? ' (' + e.loc + ')' : ''}${e.stack ? '\n    ' + e.stack : ''}`)
+        if (!(r.items ?? []).length) console.log('（没有控制台消息）')
+        console.log(`cursor=${r.cursor}`)
+        break
+      }
+      case 'dom': {
+        const op = argv[1] || 'html'
+        const sel = argv[2] || ''
+        const r: any = await client.call('page.dom', { sessionId: SESSION, op, ...(sel.startsWith('@') ? { ref: sel } : { selector: sel }), depth: argValue(argv, '--depth') ? Number(argValue(argv, '--depth')) : undefined })
+        if (op === 'html') console.log(r.html ?? '')
+        else if (op === 'outline') console.log((r.lines ?? []).join('\n'))
+        else console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'storage': {
+        const op = argv[1] || 'cookies'
+        const r: any = await client.call('page.storage', { sessionId: SESSION, op, kind: argValue(argv, '--kind'), key: argValue(argv, '--key'), value: argValue(argv, '--value'), approved: argv.includes('--approved') })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'perf': {
+        const op = argv[1] || 'metrics'
+        const r: any = await client.call('page.perf', { sessionId: SESSION, op, top: argValue(argv, '--top') ? Number(argValue(argv, '--top')) : undefined })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'assert': {
+        const r: any = await client.call('page.assert', { sessionId: SESSION, ...(JSON.parse(argv[1] || '{}')) })
+        console.log(r.message); for (const c of r.checks ?? []) console.log(`${c.ok ? '✓' : '✗'} ${c.name}: 期望 ${JSON.stringify(c.expected)}, 实际 ${JSON.stringify(c.actual)}`)
+        process.exitCode = r.ok ? 0 : 1; break
+      }
+      case 'env': {
+        const r: any = await client.call('page.env', { sessionId: SESSION, ...(JSON.parse(argv[1] || '{}')) })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'net': {
+        const op = argv[1] || 'list'
+        const p = argv[2]
+        const r: any = await client.call('page.net', { sessionId: SESSION, op, ...(op === 'detail' ? { id: p, with_body: argv.includes('--with-body') } : op === 'mock' ? { pattern: p, body: argValue(argv, '--body'), status: argValue(argv, '--status') ? Number(argValue(argv, '--status')) : undefined } : op === 'rewrite' ? { pattern: p, url: argValue(argv, '--url') } : { pattern: p }) })
+        console.log(r.text ?? JSON.stringify(r, null, 1))
+        break
+      }
+      case 'pdf': {
+        const r: any = await client.call('page.pdf', { sessionId: SESSION, format: argValue(argv, '--format'), landscape: argv.includes('--landscape') })
+        console.log(`${r.path} (${r.bytes} bytes)`)
+        break
+      }
+      case 'forms': {
+        const op = argv[1] || 'list'
+        const values = op === 'fill' ? JSON.parse(argv[2] || '{}') : undefined
+        const r: any = await client.call('page.forms', { sessionId: SESSION, op, values })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'extract': {
+        const op = argv[1] || 'meta'
+        const saveArg = argValue(argv, '--save')
+        const r: any = await client.call('page.extract', { sessionId: SESSION, op, index: argValue(argv, '--index') ? Number(argValue(argv, '--index')) : undefined, fields: argValue(argv, '--fields') ? JSON.parse(argValue(argv, '--fields') as string) : undefined, within: argValue(argv, '--within'), save: argv.includes('--save') ? (saveArg && saveArg !== 'true' ? saveArg : true) : undefined, format: argValue(argv, '--format') })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'pick': {
+        const x = Number(argv[1]), y = Number(argv[2])
+        const r: any = await client.call('page.pickAt', { sessionId: SESSION, x, y })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'highlight': {
+        const t = argv[1] || ''
+        const r: any = await client.call('page.highlight', { sessionId: SESSION, ...(t.startsWith('@') ? { ref: t } : t ? { selector: t } : {}), label: argValue(argv, '--label'), ttlMs: argValue(argv, '--ttl') ? Number(argValue(argv, '--ttl')) : undefined })
+        console.log(JSON.stringify(r, null, 1))
+        break
+      }
+      case 'ask': {
+        const q = argv[1] || ''
+        const opts = (argValue(argv, '--options') || '').split(',').map((x) => x.trim()).filter(Boolean)
+        const ans = argValue(argv, '--answer')
+        const p = client.call('page.ask', { sessionId: SESSION, question: q, options: opts.length ? opts : undefined, multi: argv.includes('--multi'), timeoutMs: ans ? 15000 : 120000 })
+        if (ans) { await new Promise((r) => setTimeout(r, 300)); await client.call('page.answer', { sessionId: SESSION, choice: ans }); }
+        console.log(JSON.stringify(await p, null, 1))
         break
       }
       case 'status': {

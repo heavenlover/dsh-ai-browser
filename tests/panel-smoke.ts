@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { ensureDaemon } from '@dsh-ai-browser/client'
+import { ensureDaemon, RpcClient } from '@dsh-ai-browser/client'
 
 const ROOT = join(import.meta.dir, '..')
 const HOME = join(ROOT, '.data')
@@ -28,7 +28,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function main() {
   const fx = await startFixture()
-  await ensureDaemon({ home: HOME })
+  const dInfo: any = await ensureDaemon({ home: HOME })
+  // 直连 daemon 的 RPC（读页面状态用，不经过插件的 withResumeNote 消费）
+  const rpc = new RpcClient(dInfo)
+  await rpc.connect()
+  const rpcSnap = async (sid: string) => { const r: any = await rpc.call('session.snapshot', { sessionId: sid, detail: 'full' }); return String(r?.text ?? '') }
   const mod = await import('../packages/plugin/src/index.ts')
 
   // fake ctx: capture the /ai-browser route handler
@@ -133,6 +137,15 @@ async function main() {
   check("/input 点击 handled", click.status === 200 && click.body.handled === 2, click)
   const typed = await jpost(`/ai-browser/input`, { sessionId: S, tab: pForm.activeTab, events: [{ type: "text", text: "alice 人类" }] })
   check("/input 文本输入 handled", typed.status === 200 && typed.body.handled === 1, typed)
+  // 回归：面板只传 key（不带 text）也必须能输入字母（CDP keyDown 无 text 不插字符）
+  const keyOnly = await jpost(`/ai-browser/input`, { sessionId: S, tab: pForm.activeTab, events: [{ type: 'key', action: 'down', key: 'x', code: 'KeyX', vk: 88, modifiers: [] }, { type: 'key', action: 'up', key: 'x', code: 'KeyX', vk: 88, modifiers: [] }] })
+  check('/input key(无 text) handled', keyOnly.status === 200 && keyOnly.body.handled === 2, keyOnly)
+  const snapKey = await rpcSnap(S)
+  check('key 事件（无 text）打出的字符进了输入框', snapKey.includes('alice 人类x'), snapKey.slice(0, 200))
+  // Backspace 键：删掉刚打的 x
+  await jpost(`/ai-browser/input`, { sessionId: S, tab: pForm.activeTab, events: [{ type: 'key', action: 'down', key: 'Backspace', code: 'Backspace', vk: 8, modifiers: [] }, { type: 'key', action: 'up', key: 'Backspace', code: 'Backspace', vk: 8, modifiers: [] }] })
+  const snapBs = await rpcSnap(S)
+  check('Backspace 键删除生效', snapBs.includes('alice 人类') && !snapBs.includes('alice 人类x'), snapBs.slice(0, 200))
   const pAfterInput = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
   check('暂停时人类输入不被拒绝、计数增加', pAfterInput.paused === true && (pAfterInput.humanActions ?? 0) >= 2, { paused: pAfterInput.paused, n: pAfterInput.humanActions })
   check('人工输入进入 timeline（kind=human，不含明文）', (pAfterInput.timeline || []).some((e: any) => e.kind === 'human') && !JSON.stringify(pAfterInput.timeline).includes('alice 人类'), (pAfterInput.timeline || []).slice(-3))
@@ -215,7 +228,110 @@ async function main() {
   const pAfterH = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
   check('handoff 结束后面板不再显示', !pAfterH.handoff && pAfterH.paused === false, pAfterH && { h: pAfterH.handoff, p: pAfterH.paused })
 
+  console.log('9) U28 panel.state.diag：console 错误/失败请求计数 + recentConsole')
+  const Sd = 'paneld-' + Date.now().toString(36)
+  const execD = { agent: { session: { id: Sd } }, signal: new AbortController().signal }
+  await tools.get('browser_open').execute({ url: `${fx.url}/verify` }, execD)
+  const pd0 = (await jget(`/ai-browser/panel?sessionId=${Sd}`)).body
+  check('panel.state 含 diag（初始干净）', pd0.diag && pd0.diag.consoleErrors === 0 && pd0.diag.failedRequests === 0 && Array.isArray(pd0.diag.recentConsole), pd0.diag)
+  check('diag 含 inflightRequests / exceptions / consoleWarnings', typeof pd0.diag.inflightRequests === 'number' && typeof pd0.diag.exceptions === 'number' && typeof pd0.diag.consoleWarnings === 'number', pd0.diag)
+  await tools.get('browser_act').execute({ steps: [{ type: 'click', target: { role: 'button', name: '出个错' } }], observe: false }, execD)
+  const pd1 = (await jget(`/ai-browser/panel?sessionId=${Sd}`)).body
+  check('点击出个错后 diag.consoleErrors ≥ 1', pd1.diag.consoleErrors >= 1, pd1.diag)
+  check('diag.recentConsole 含 boom', (pd1.diag.recentConsole ?? []).some((c: any) => /boom/.test(c.text)), pd1.diag.recentConsole)
+  await tools.get('browser_act').execute({ steps: [{ type: 'click', target: { role: 'button', name: '坏请求' } }], observe: false, settle: 'network' }, execD)
+  await sleep(300)
+  const pd2 = (await jget(`/ai-browser/panel?sessionId=${Sd}`)).body
+  check('点击坏请求后 diag.failedRequests ≥ 1', pd2.diag.failedRequests >= 1, pd2.diag)
+  check('diag.recentConsole 含 level/loc', (pd2.diag.recentConsole ?? []).length > 0 && pd2.diag.recentConsole[0].level && 'loc' in pd2.diag.recentConsole[0], pd2.diag.recentConsole[0])
+
+  console.log('10) U15 pick：POST /ai-browser/cmd { action: pick, x, y } → @eN + selector')
+  const Sp = 'panelp-' + Date.now().toString(36)
+  const execP = { agent: { session: { id: Sp } }, signal: new AbortController().signal }
+  await tools.get('browser_open').execute({ url: `${fx.url}/s1` }, execP)
+  await tools.get('browser_snapshot').execute({ detail: 'outline' }, execP)
+  // 拿按钮 #b1 的坐标（来自快照里的 rect 或直接 evaluate 拿）
+  const snapP = await tools.get('browser_snapshot').execute({ detail: 'full' }, execP)
+  const refB1 = ((snapP.match(/@e\d+ button "点我"/) ?? [''])[0]).split(' ')[0]
+  check('快照里有按钮 @eN', !!refB1, snapP.slice(0, 300))
+  // 用 page.inspect 获取 rect 中心
+  const inspRaw: any = await tools.get('browser_inspect').execute({ selector: '#b1' }, execP)
+  const inspText = typeof inspRaw === 'string' ? inspRaw : String(inspRaw?.text ?? '')
+  let jr: any = {}
+  try { jr = JSON.parse(inspText) } catch { jr = { rect: { x: 0, y: 0, w: 0, h: 0 } } }
+  const cx = jr.rect.x + jr.rect.w / 2, cy = jr.rect.y + jr.rect.h / 2
+  const pick = await jpost(`/ai-browser/cmd`, { sessionId: Sp, action: 'pick', x: cx, y: cy })
+  check('pick 返回 200 与 found:true', pick.status === 200 && pick.body.found === true, pick.body)
+  check('pick 返回 @eN（与快照对上）', pick.body.ref === refB1, { got: pick.body.ref, want: refB1 })
+  check('pick 返回 selector/role/name/tag', !!pick.body.selector && pick.body.role === 'button' && pick.body.name === '点我' && pick.body.tag === 'a' || pick.body.tag === 'button', pick.body)
+  check('pick 返回 rect', pick.body.rect && typeof pick.body.rect.w === 'number', pick.body.rect)
+  const pickBad = await jpost(`/ai-browser/cmd`, { sessionId: Sp, action: 'pick', x: 99999, y: 99999 })
+  check('越界坐标 → found:false（不报错）', pickBad.status === 200 && pickBad.body.found === false, pickBad.body)
+  const pickNoSnap = (() => { /* 用全新会话、无快照（open 自动有快照，所以这里 reset 后直接 pick 走另一会话） */ return null })()
+  void pickNoSnap
+  const Sp2 = 'panelp2-' + Date.now().toString(36)
+  const execP2 = { agent: { session: { id: Sp2 } }, signal: new AbortController().signal }
+  await tools.get('browser_open').execute({ url: `${fx.url}/s1` }, execP2)
+  // 手动清快照：做一次 browser_act back/reload 不行；改为直接验证：pick 后不带 ref 也有 selector（当快照 sid 与元素不匹配时）
+  const pick2 = await jpost(`/ai-browser/cmd`, { sessionId: Sp2, action: 'pick', x: cx, y: cy })
+  check('pick 在相同坐标返回 selector（无论 ref 是否有）', pick2.status === 200 && pick2.body.found === true && !!pick2.body.selector, pick2.body)
+  const pickSess = await jpost(`/ai-browser/cmd`, { sessionId: 'no-such-session-pick', action: 'pick', x: 10, y: 10 })
+  check('pick 在不存在会话上报错（不崩溃）', pickSess.status >= 400 || pickSess.body.ok === false, { s: pickSess.status, b: pickSess.body })
+
   await fetch(`${base}/ai-browser/cmd`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: S, action: 'screencast', on: false }) })
+
+  console.log('11) v0.7 人机协同：browser_ask 挂起 → 面板显示 ask → /cmd answer → 工具返回回答')
+  const askPromise = tools.get('browser_ask').execute({ question: '有三个同名链接，打开哪个？', options: ['第一个', '第二个', '第三个'], timeout_ms: 15000 }, exec)
+  let pa: any
+  for (let i = 0; i < 60 && !pa; i++) { await sleep(100); const st = (await jget(`/ai-browser/panel?sessionId=${S}`)).body; if (st && st.ask) pa = st }
+  check('panel 显示 ask（question/options/allow_text）', !!pa && pa.ask.question.includes('三个同名链接') && pa.ask.options?.length === 3 && pa.ask.allow_text === true, pa && pa.ask)
+  check('panel.status = ask', !!pa && pa.status === 'ask', pa && pa.status)
+  check('ask 不暂停会话（paused 仍 false）', !!pa && pa.paused === false, pa && pa.paused)
+  const ansr = await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'answer', requestId: pa.ask.requestId, choice: '第二个', text: '用这个吧' })
+  check('/cmd answer 返回 found:true', ansr.status === 200 && ansr.body.found === true, ansr.body)
+  const aout: any = await Promise.race([askPromise, sleep(4000).then(() => 'TIMEOUT')])
+  const atxt = typeof aout === 'string' ? aout : (aout && (aout as any).text) || ''
+  check('browser_ask 返回 选择 + 补充', atxt.includes('用户已回答') && atxt.includes('第二个') && atxt.includes('用这个吧'), atxt.slice(0, 200))
+  const pa2 = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
+  check('回答后 panel 不再显示 ask', !pa2.ask, pa2.ask)
+  const ansAgain = await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'answer', requestId: 'nope', choice: 'x' })
+  check('重复/无效 answer 返回 found:false（不报错）', ansAgain.status === 200 && ansAgain.body.found === false, ansAgain.body)
+
+  console.log('12) browser_ask 超时 → answered=false, timedOut=true；multi 多选')
+  const askTimeout: any = await tools.get('browser_ask').execute({ question: '超时题', options: ['A', 'B'], timeout_ms: 800 }, exec)
+  const atxt2 = typeof askTimeout === 'string' ? askTimeout : (askTimeout && askTimeout.text) || ''
+  check('超时后不抛错，返回未回答提示', /未在 .* 内回答/.test(atxt2) && /超时/.test(atxt2), atxt2.slice(0, 200))
+  const askMulti = tools.get('browser_ask').execute({ question: '多选', options: ['甲', '乙', '丙'], multi: true, allow_text: false, timeout_ms: 15000 }, exec)
+  let pm: any
+  for (let i = 0; i < 60 && !pm; i++) { await sleep(100); const st = (await jget(`/ai-browser/panel?sessionId=${S}`)).body; if (st && st.ask) pm = st }
+  check('multi 题：ask.multi=true, allow_text=false', !!pm && pm.ask.multi === true && pm.ask.allow_text === false, pm && pm.ask)
+  await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'answer', requestId: pm.ask.requestId, choices: ['甲', '丙'] })
+  const mout: any = await Promise.race([askMulti, sleep(4000).then(() => 'TIMEOUT')])
+  const mtxt = typeof mout === 'string' ? mout : (mout && (mout as any).text) || ''
+  check('多选返回 甲 / 丙', /选择：甲 \/ 丙/.test(mtxt), mtxt.slice(0, 200))
+
+  console.log('13) browser_highlight：框元素 → panel.state.spotlight → ttl 过期')
+  await jpost(`/ai-browser/cmd`, { sessionId: S, action: 'newTab', url: `${fx.url}/s1` })
+  const hl1: any = await tools.get('browser_highlight').execute({ target: { role: 'button', name: '点我' }, label: '要点这个' }, exec)
+  const hl1t = typeof hl1 === 'string' ? hl1 : (hl1 && hl1.text) || ''
+  check('browser_highlight 成功（1 个框 + 标签）', /已在面板高亮 1 个元素/.test(hl1t) && /要点这个/.test(hl1t), hl1t.slice(0, 200))
+  const psc = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
+  check('panel.spotlight 有 1 个框（带 rect）与 ttlMs', !!psc.spotlight && psc.spotlight.boxes?.length === 1 && psc.spotlight.boxes[0].rect.w > 0 && psc.spotlight.ttlMs > 0, psc.spotlight)
+  check('spotlight box 带 label 与角色信息', psc.spotlight.boxes[0].label === '要点这个' && (psc.spotlight.boxes[0].role === 'button' || psc.spotlight.boxes[0].name === '点我'), psc.spotlight.boxes[0])
+  const hl2: any = await tools.get('browser_highlight').execute({ selector: '#b1', refs: ['@e999'], ttl_ms: 600 }, exec)
+  const hl2t = typeof hl2 === 'string' ? hl2 : (hl2 && hl2.text) || ''
+  check('selector 高亮成功且无效 @eN 不致命（带 errors/部分成功）', /✓ 已在面板高亮/.test(hl2t) && /@e999/.test(hl2t), hl2t.slice(0, 200))
+  await sleep(900)
+  const psc2 = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
+  check('ttl 过期后 panel.spotlight 消失', !psc2.spotlight, psc2.spotlight)
+  const hl3: any = await tools.get('browser_highlight').execute({ target: { role: 'button', name: '不存在的按钮' } }, exec)
+  const hl3t = typeof hl3 === 'string' ? hl3 : (hl3 && hl3.text) || ''
+  check('找不到元素时返回不成功（不抛错）', /没有可高亮/.test(hl3t), hl3t.slice(0, 200))
+  const hl4: any = await tools.get('browser_highlight').execute({}, exec)
+  const hl4t = typeof hl4 === 'string' ? hl4 : (hl4 && hl4.text) || ''
+  check('空参数 → 清空高亮', /没有可高亮/.test(hl4t) && psc.spotlight, hl4t.slice(0, 120))
+  const phl = (await jget(`/ai-browser/panel?sessionId=${S}`)).body
+  check('清空后 panel.spotlight 为 null', !phl.spotlight, phl.spotlight)
   await tools.get('browser_session').execute({ op: 'reset' }, exec)
   srv.close(); fx.stop()
   console.log(`\n${pass} passed, ${fail} failed`)

@@ -22,7 +22,8 @@ const TRACED_METHODS = new Set([
   'page.open', 'page.act', 'page.read', 'page.shot', 'page.wait', 'page.eval', 'page.net', 'page.find',
   'session.snapshot', 'session.pause', 'session.resume', 'session.close', 'tabs.new', 'tabs.close', 'tabs.switch',
   'page.input', 'page.nav', 'page.handoff', 'page.downloads', 'page.inspect',
-  'session.save', 'session.restore', 'session.forget',
+  'session.save', 'session.restore', 'session.forget', 'page.console', 'page.pdf', 'page.storage', 'page.assert', 'page.env', 'page.ax',
+  'page.forms', 'page.extract', 'page.highlight',
 ])
 
 function summarize(result: any): string {
@@ -55,6 +56,12 @@ function summarize(result: any): string {
 
 const VERSION = '0.4.0'
 
+/** daemon 空闲自动退出：AIB_IDLE_MS>0 时启用（默认关闭，0=永不退出）。也可用 AIB_IDLE_MS=900000 之类。 */
+function idleTimeoutMs(): number {
+  const n = Number(process.env.AIB_IDLE_MS ?? 0)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
 interface RpcRequest {
   id?: string | number
   method: string
@@ -66,6 +73,11 @@ interface Client {
 }
 
 const clients = new Set<Client>()
+/** 最后一次 daemon 活动时间（任何 RPC 请求/WS 连接/screencast 轮询更新）：空闲退出用。 */
+let lastActivityAt = Date.now()
+/** 正在进行中的 RPC 数：有请求在跑时不退出（例如 handoff 等待、wait 阻塞）。 */
+let inflight = 0
+function touchActivity(): void { lastActivityAt = Date.now() }
 
 function log(...args: any[]): void {
   process.stderr.write(`[daemon] ${args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`)
@@ -138,7 +150,7 @@ async function main(): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, version: VERSION, pid: process.pid, kernel: kernel.info }))
+      res.end(JSON.stringify({ ok: true, version: VERSION, pid: process.pid, kernel: kernel.info, idleMs: idleTimeoutMs(), lastActivityAt }))
       return
     }
     res.writeHead(404)
@@ -157,6 +169,7 @@ async function main(): Promise<void> {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
   })
   wss.on('connection', (ws: any) => {
+    touchActivity()
     const client: Client = { send: (data: string) => { try { ws.send(data) } catch { /* ignore */ } } }
     clients.add(client)
     ws.on('close', () => clients.delete(client))
@@ -177,6 +190,8 @@ async function main(): Promise<void> {
         return
       }
       const t0 = Date.now()
+      touchActivity()
+      inflight++
       const sessionId = String(msg.params?.sessionId ?? 'default')
       try {
         const result = await dispatch(msg, manager, kernel)
@@ -190,6 +205,9 @@ async function main(): Promise<void> {
         if (TRACED_METHODS.has(msg.method)) {
           appendTrace({ ts: t0, sessionId, method: msg.method, params: msg.params, ok: false, code: err.code, message: err.message, durationMs: Date.now() - t0 })
         }
+      } finally {
+        inflight--
+        touchActivity()
       }
     })
   })
@@ -222,6 +240,20 @@ async function main(): Promise<void> {
     } catch { /* ignore */ }
     process.exit(code)
   }
+  // 空闲自动退出（AIB_IDLE_MS>0 时）：没有任何在途 RPC、且最后活动开始算超过阈值 → 优雅 shutdown（会清 daemon.json，下次调用自动重新拉起）
+  const idleMs = idleTimeoutMs()
+  if (idleMs > 0) {
+    const every = Math.max(500, Math.min(15000, Math.floor(idleMs / 4)))
+    const idleTimer = setInterval(() => {
+      if (shuttingDown || inflight > 0) return
+      const idleFor = Date.now() - lastActivityAt
+      if (idleFor >= idleMs) {
+        log(`idle for ${Math.round(idleFor / 1000)}s ≥ ${Math.round(idleMs / 1000)}s → shutting down (AIB_IDLE_MS)`)
+        void shutdown(0)
+      }
+    }, every)
+    idleTimer.unref?.()
+  }
   process.on('SIGINT', () => void shutdown(0))
   process.on('SIGTERM', () => void shutdown(0))
   if (process.stdin && !process.stdin.isTTY && process.env.AIB_STDIN_SHUTDOWN === "1") {
@@ -237,7 +269,7 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
   const p = msg.params ?? {}
   switch (msg.method) {
     case 'daemon.info':
-      return { version: VERSION, protocol: PROTOCOL_VERSION, pid: process.pid, kernel: kernel.info, kernelAlive: kernel.isAlive(), kernelRestarts: manager.kernelRestarts, sessions: manager.list().length }
+      return { version: VERSION, protocol: PROTOCOL_VERSION, pid: process.pid, kernel: kernel.info, kernelAlive: kernel.isAlive(), kernelRestarts: manager.kernelRestarts, sessions: manager.list().length, idleMs: idleTimeoutMs(), lastActivityAt }
     case 'daemon.shutdown':
       setTimeout(() => process.exit(0), 50)
       return { ok: true }
@@ -260,10 +292,16 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     case 'session.stateLine':
       return { line: await manager.stateLine(p.sessionId) }
     case 'session.snapshot': {
+      if (p.ax) {
+        // 可访问性树视图（browser_snapshot({ax:true})）：不替换当前快照（ref 仍属于 DOM 快照）
+        const ax = await (manager as any).axTree(p.sessionId, { tab: p.tab, maxLines: p.maxLines, budget: p.budget })
+        return { sid: '', tab: p.tab ?? '', url: '', title: '', status: 'ax', text: ax.text, truncated: ax.truncated, elementCount: ax.lines, bytes: Buffer.byteLength(ax.text, 'utf8'), ax: true }
+      }
       const snap = await manager.snapshot(p.sessionId, p)
       return {
         sid: snap.sid, tab: snap.tab, url: snap.url, title: snap.title, status: snap.status, text: snap.text,
         truncated: snap.truncated, cursor: snap.cursor, elementCount: snap.elementCount, bytes: snap.bytes, folded: snap.folded,
+        ...(snap.delta ? { delta: snap.delta } : {}),
       }
     }
     case 'page.open':
@@ -326,6 +364,21 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     case 'page.inspect': {
       return await (manager as any).inspect(p.sessionId, { ref: p.ref, selector: p.selector, tab: p.tab })
     }
+    case 'page.assert': {
+      return await (manager as any).assert(p.sessionId, { ref: p.ref, selector: p.selector, target: p.target, url: p.url, text: p.text, value: p.value, visible: p.visible, checked: p.checked, count: p.count, no_console_errors: p.no_console_errors, no_failed_requests: p.no_failed_requests, include_report: p.include_report, tab: p.tab })
+    }
+    case 'page.forms': {
+      return await (manager as any).forms(p.sessionId, { op: p.op, values: p.values, form: p.form, tab: p.tab })
+    }
+    case 'page.extract': {
+      return await (manager as any).extract(p.sessionId, { op: p.op, index: p.index, fields: p.fields, within: p.within, save: p.save, format: p.format, tab: p.tab })
+    }
+    case 'page.pickAt': {
+      return await (manager as any).pickAt(p.sessionId, { x: p.x, y: p.y, tab: p.tab })
+    }
+    case 'page.env': {
+      return await (manager as any).env(p.sessionId, { viewport: p.viewport, user_agent: p.user_agent, locale: p.locale, timezone: p.timezone, color_scheme: p.color_scheme, offline: p.offline, throttle: p.throttle, http_auth: p.http_auth, clear_http_auth: p.clear_http_auth, tab: p.tab })
+    }
     case 'page.wait': {
       return await (manager as any).wait(p.sessionId, { for: p.for, text: p.text, ref: p.ref, selector: p.selector, url: p.url, js: p.js, status: p.status, minStatus: p.minStatus, timeoutMs: p.timeoutMs, tab: p.tab })
     }
@@ -335,7 +388,13 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
       return await (manager as any).evalPage(p.sessionId, { code, ref: p.ref, tab: p.tab, approved: !!p.approved })
     }
     case 'page.net': {
-      return await (manager as any).net(p.sessionId, { op: p.op, pattern: p.pattern, tab: p.tab, limit: p.limit })
+      return await (manager as any).net(p.sessionId, { op: p.op, pattern: p.pattern, tab: p.tab, limit: p.limit, id: p.id, with_body: p.with_body, status: p.status, headers: p.headers, body: p.body, delay_ms: p.delay_ms, url: p.url })
+    }
+    case 'page.media': {
+      return await (manager as any).media(p.sessionId, { kinds: p.kinds, tab: p.tab, limit: p.limit, in_page: p.in_page, net: p.net })
+    }
+    case 'page.download_via': {
+      return await (manager as any).downloadVia(p.sessionId, { url: p.url, path: p.path, tab: p.tab, filename: p.filename })
     }
     case 'page.events': {
       return await (manager as any).events(p.sessionId, { since: p.since, limit: p.limit, tab: p.tab, kinds: p.kinds })
@@ -372,6 +431,15 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
       // 长等待（默认 300s）：取消/客户端断开不应丢掉挂起状态，由超时或 resume 收尾
       return await (manager as any).handoff(p.sessionId, { reason: p.reason, note: p.note, timeoutMs: p.timeoutMs })
     }
+    case 'page.ask': {
+      return await (manager as any).ask(p.sessionId, { question: p.question, options: p.options, multi: p.multi, allow_text: p.allow_text, timeoutMs: p.timeoutMs })
+    }
+    case 'page.answer': {
+      return (manager as any).answer(p.sessionId, { requestId: p.requestId, choice: p.choice, choices: p.choices, text: p.text })
+    }
+    case 'page.highlight': {
+      return await (manager as any).highlight(p.sessionId, { ref: p.ref, target: p.target, selector: p.selector, refs: p.refs, label: p.label, scroll: p.scroll, ttlMs: p.ttlMs, tab: p.tab })
+    }
     case 'session.save': {
       return await (manager as any).saveSession(p.sessionId)
     }
@@ -383,6 +451,21 @@ async function dispatch(msg: RpcRequest, manager: SessionManager, kernel: Kernel
     }
     case 'session.consumeResumeNote': {
       return { note: (manager as any).consumeResumeNote(p.sessionId) }
+    }
+    case 'page.dom': {
+      return await (manager as any).dom(p.sessionId, { op: p.op, ref: p.ref, selector: p.selector, depth: p.depth, tab: p.tab })
+    }
+    case 'page.storage': {
+      return await (manager as any).storage(p.sessionId, { op: p.op, kind: p.kind, key: p.key, value: p.value, domain: p.domain, url: p.url, tab: p.tab, approved: !!p.approved })
+    }
+    case 'page.perf': {
+      return await (manager as any).perf(p.sessionId, { op: p.op, tab: p.tab, top: p.top })
+    }
+    case 'page.console': {
+      return (manager as any).consoleLog(p.sessionId, { since: p.since, level: p.level, limit: p.limit, clear: p.clear, tab: p.tab })
+    }
+    case 'page.pdf': {
+      return await (manager as any).pdf(p.sessionId, { format: p.format, landscape: p.landscape, printBackground: p.printBackground, scale: p.scale, tab: p.tab, path: p.path })
     }
     case 'page.downloads': {
       return (manager as any).downloads(p.sessionId, Number(p.limit ?? 30))

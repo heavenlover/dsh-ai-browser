@@ -32,6 +32,19 @@ var __toESM = (mod, isNodeMode, target) => {
   return to;
 };
 var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+var __returnValue = (v) => v;
+function __exportSetter(name, newValue) {
+  this[name] = __returnValue.bind(null, newValue);
+}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, {
+      get: all[name],
+      enumerable: true,
+      configurable: true,
+      set: __exportSetter.bind(all, name)
+    });
+};
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -2335,9 +2348,9 @@ var require_websocket = __commonJS(function(exports, module) {
     req.on("response", (res) => {
       if (req[kAborted])
         return;
-      const location = res.headers.location;
+      const location2 = res.headers.location;
       const statusCode = res.statusCode;
-      if (location && opts2.followRedirects && statusCode >= 300 && statusCode < 400) {
+      if (location2 && opts2.followRedirects && statusCode >= 300 && statusCode < 400) {
         if (++websocket._redirects > opts2.maxRedirects) {
           abortHandshake(websocket, req, "Maximum redirects exceeded");
           return;
@@ -2345,9 +2358,9 @@ var require_websocket = __commonJS(function(exports, module) {
         req.abort();
         let addr;
         try {
-          addr = new URL2(location, address);
+          addr = new URL2(location2, address);
         } catch (e) {
-          const err = new SyntaxError(`Invalid URL: ${location}`);
+          const err = new SyntaxError(`Invalid URL: ${location2}`);
           emitErrorAndClose(websocket, err);
           return;
         }
@@ -3073,7 +3086,10 @@ var PROTOCOL_VERSION = 1, ErrorCodes, BrowserError;
 var init_src = __esm(() => {
   ErrorCodes = {
     STALE_REF: "STALE_REF",
+    TAB_CLOSED: "TAB_CLOSED",
     NOT_FOUND: "NOT_FOUND",
+    AMBIGUOUS: "AMBIGUOUS",
+    ASSERT_FAILED: "ASSERT_FAILED",
     TIMEOUT: "TIMEOUT",
     PAUSED: "PAUSED",
     NEEDS_CONFIRMATION: "NEEDS_CONFIRMATION",
@@ -3152,7 +3168,9 @@ function paths() {
     shots: join(data, "shots"),
     downloads: join(data, "downloads"),
     traces: join(data, "traces"),
-    sessions: join(data, "sessions")
+    sessions: join(data, "sessions"),
+    exports: join(data, "exports"),
+    reports: join(data, "reports")
   };
 }
 function ensureDir(dir) {
@@ -3167,7 +3185,7 @@ var init_paths = __esm(() => {
 });
 
 // packages/daemon/src/model/inject.ts
-var INJECT_FN, FIND_BY_INDEX_FN, CLEANUP_FN;
+var INJECT_FN, LOCATE_FN, FIND_BY_INDEX_FN, CLEANUP_FN;
 var init_inject = __esm(() => {
   INJECT_FN = String.raw`(gen, stamp) => {
   const MAX = 4000;
@@ -3350,6 +3368,188 @@ var init_inject = __esm(() => {
   };
   visit(document.documentElement, -1);
   return out;
+}`;
+  LOCATE_FN = String.raw`(loc, gen) => {
+  const INTERACTIVE_ROLES = new Set(['button','link','textbox','searchbox','combobox','listbox','option','checkbox','radio','switch','slider','spinbutton','menuitem','menuitemcheckbox','menuitemradio','tab','treeitem','gridcell']);
+  const accName = (el) => {
+    const aria = el.getAttribute('aria-label');
+    if (aria && aria.trim()) return aria.trim().slice(0, 200);
+    const lb = el.getAttribute('aria-labelledby');
+    if (lb) {
+      const t = lb.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => (n.innerText || '').trim()).filter(Boolean).join(' ');
+      if (t) return t.slice(0, 200);
+    }
+    if (el.labels && el.labels.length) {
+      const t = [...el.labels].map(l => (l.innerText || '').trim()).filter(Boolean).join(' ');
+      if (t) return t.slice(0, 200);
+    }
+    if (el.tagName === 'INPUT' && ['button','submit','reset'].includes(el.type)) return (el.value || '').slice(0, 200);
+    const tag = el.tagName;
+    if (tag === 'A' || tag === 'BUTTON' || tag === 'SUMMARY') {
+      const t = (el.innerText || '').trim();
+      if (t) return t.split('\n')[0].slice(0, 200);
+      const img = el.querySelector && el.querySelector('img[alt]');
+      if (img && img.getAttribute('alt')) return img.getAttribute('alt').trim().slice(0, 200);
+      const tit = el.getAttribute('title');
+      if (tit) return tit.trim().slice(0, 200);
+      return '';
+    }
+    const ph = el.getAttribute('placeholder');
+    const tit = el.getAttribute('title');
+    if (el.children.length === 0) {
+      const t = (el.innerText || el.textContent || '').trim();
+      if (t && t.length <= 200) return t;
+    }
+    if (ph) return ph;
+    if (tit) return tit.trim().slice(0, 200);
+    const img = el.querySelector && el.querySelector('img[alt]');
+    if (img && img.getAttribute('alt')) return img.getAttribute('alt').trim().slice(0, 200);
+    const t = (el.innerText || '').trim();
+    return t ? t.split('\n')[0].slice(0, 200) : '';
+  };
+  const roleOf = (el) => {
+    const explicit = el.getAttribute('role');
+    if (explicit) return explicit.trim().toLowerCase();
+    const tag = el.tagName;
+    if (tag === 'A' && el.hasAttribute('href')) return 'link';
+    if (tag === 'BUTTON') return 'button';
+    if (tag === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      if (t === 'checkbox') return 'checkbox';
+      if (t === 'radio') return 'radio';
+      if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return 'button';
+      if (t === 'range') return 'slider';
+      if (t === 'number') return 'spinbutton';
+      if (t === 'search') return 'searchbox';
+      if (t === 'hidden') return 'hidden';
+      return 'textbox';
+    }
+    if (tag === 'TEXTAREA') return 'textbox';
+    if (tag === 'SELECT') return el.multiple ? 'listbox' : 'combobox';
+    if (tag === 'OPTION') return 'option';
+    if (/^H[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'IMG') return 'image';
+    if (tag === 'NAV') return 'navigation';
+    if (tag === 'MAIN') return 'main';
+    if (tag === 'HEADER') return 'banner';
+    if (tag === 'FOOTER') return 'contentinfo';
+    if (tag === 'ASIDE') return 'complementary';
+    if (tag === 'FORM') return 'form';
+    if (tag === 'TABLE') return 'table';
+    if (tag === 'TR') return 'row';
+    if (tag === 'TD' || tag === 'TH') return 'cell';
+    if (tag === 'DIALOG') return 'dialog';
+    if (tag === 'SUMMARY') return 'button';
+    if (tag === 'IFRAME') return 'iframe';
+    if (tag === 'P') return 'paragraph';
+    if (tag === 'LI') return 'listitem';
+    if (tag === 'BLOCKQUOTE') return 'blockquote';
+    if (tag === 'PRE' || tag === 'CODE') return 'code';
+    if (tag === 'FIGCAPTION' || tag === 'CAPTION') return 'caption';
+    if (tag === 'UL' || tag === 'OL') return 'list';
+    if (tag === 'DL') return 'list';
+    if (tag === 'DT') return 'term';
+    if (tag === 'DD') return 'definition';
+    if (['SPAN','STRONG','B','EM','I','SMALL','MARK','TIME','ABBR','CITE','Q','SUB','SUP','KBD','SAMP','VAR','U','S','INS','DEL','BDI','BDO'].includes(tag)) return 'text';
+    return 'generic';
+  };
+  // —— 定位器（target）：动作时现算，不写 expando、不改快照代际号 ——
+  const isVisible = (el) => {
+    if (!el || el.nodeType !== 1) return false
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  }
+  const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
+  const normL = (s) => norm(s).toLowerCase()
+  const labelOf = (el) => {
+    let t = ''
+    if (el.labels && el.labels.length) t = [...el.labels].map(l => (l.innerText || l.textContent || '')).join(' ')
+    if (!t) {
+      const lb = el.getAttribute && el.getAttribute('aria-labelledby')
+      if (lb) t = lb.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => (n.innerText || '').trim()).filter(Boolean).join(' ')
+    }
+    if (!t && el.getAttribute) t = el.getAttribute('aria-label') || ''
+    return norm(t).replace(/[:：]\s*$/, '')
+  }
+  const matchText = (pat, actual) => {
+    if (pat === undefined || pat === null || pat === '') return true
+    const p = String(pat)
+    const a = norm(actual)
+    const re = p.match(/^\/(.+)\/([a-z]*)$/)
+    if (re) { try { return new RegExp(re[1], re[2].includes('i') ? re[2] : re[2] + 'i').test(a) } catch { return false } }
+    if (p.length > 2 && p.startsWith('=') && p.endsWith('=')) return a.toLowerCase() === p.slice(1, -1).trim().toLowerCase()
+    if (p.length > 1 && p.startsWith('=')) return a.toLowerCase() === p.slice(1).trim().toLowerCase()
+    return a.toLowerCase().includes(p.toLowerCase())
+  }
+  const tagTestId = (el) => el.getAttribute ? (el.getAttribute('data-testid') || el.getAttribute('data-test-id') || el.getAttribute('data-cy') || el.getAttribute('data-qa') || '') : ''
+  const desc = (el) => {
+    const r = el.getBoundingClientRect()
+    return { role: roleOf(el), name: accName(el), tag: String(el.tagName || '').toLowerCase(), rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }, stale: el.__aibg !== gen }
+  }
+  if (loc.selector) {
+    let els = []
+    try { els = Array.from(document.querySelectorAll(loc.selector)) } catch (e) { return { errors: 'BAD_SELECTOR' } }
+    els = els.filter(isVisible)
+    const n = loc.nth === undefined || loc.nth === null ? els.length : 1
+    if (els.length === 0) return { matches: [] }
+    if (loc.nth !== undefined && loc.nth !== null) {
+      const el = els[Number(loc.nth)]
+      if (!el) return { matches: els.slice(0, 8).map(desc) }
+    } else if (els.length > 1) return { matches: els.slice(0, 8).map(desc) }
+    for (const el of els) {
+      if (loc.role && roleOf(el) !== String(loc.role).toLowerCase()) continue
+      if (loc.name && !matchText(loc.name, accName(el))) continue
+      if (loc.label && !matchText(loc.label, labelOf(el))) continue
+      if (loc.text && !matchText(loc.text, el.innerText || el.textContent || '')) continue
+      if (loc.placeholder && !matchText(loc.placeholder, el.getAttribute('placeholder') || '')) continue
+      if (loc.testid && tagTestId(el) !== String(loc.testid)) continue
+      if (loc.nth === undefined || loc.nth === null) return { el }
+      return { el }
+    }
+    return { matches: els.slice(0, 8).map(desc) }
+  }
+  const all = []
+  const visit = (root) => {
+    if (!root || all.length >= 6000) return
+    if (root.nodeType === 1) {
+      const tag = root.tagName
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'HEAD') return
+      all.push(root)
+    }
+    const kids = root.shadowRoot && root.shadowRoot.children ? root.shadowRoot.children : root.children
+    if (kids) for (const c of kids) visit(c)
+  }
+  visit(document.documentElement)
+  const hits = []
+  for (const el of all) {
+    if (loc.role && roleOf(el) !== String(loc.role).toLowerCase()) continue
+    if (loc.testid && tagTestId(el) !== String(loc.testid)) continue
+    if (loc.placeholder && !matchText(loc.placeholder, el.getAttribute('placeholder') || '')) continue
+    if (loc.label && !matchText(loc.label, labelOf(el))) continue
+    if (loc.name && !matchText(loc.name, accName(el))) continue
+    if (loc.text) {
+      const own = (el.innerText || el.textContent || '').trim()
+      if (!own || !matchText(loc.text, own)) continue
+      // 取最内层：若子元素也命中 text 则跳过本元素
+      let inner = false
+      for (const c of Array.from(el.children || [])) {
+        const ct = (c.innerText || c.textContent || '').trim()
+        if (ct && matchText(loc.text, ct)) { inner = true; break }
+      }
+      if (inner) continue
+    }
+    if (!isVisible(el)) continue
+    hits.push(el)
+  }
+  if (hits.length === 0) return { matches: [] }
+  if (hits.length === 1) return { el: hits[0] }
+  if (loc.nth !== undefined && loc.nth !== null) {
+    const el = hits[Number(loc.nth)]
+    return el ? { el } : { matches: hits.slice(0, 8).map(desc) }
+  }
+  return { matches: hits.slice(0, 8).map(desc), total: hits.length }
 }`;
   FIND_BY_INDEX_FN = String.raw`(idx, gen) => {
   const visit = (root) => {
@@ -3663,16 +3863,65 @@ function buildModel(elements, opts2) {
       startLine = Math.min(n, lines.length);
   }
   const restLines = lines.slice(startLine);
+  let delta;
+  const deltaWanted = opts2.delta === true;
+  const prevLines = opts2.previous?.lines;
+  if (deltaWanted && opts2.previous && Array.isArray(prevLines) && opts2.previous.url === opts2.__url && opts2.previous.detail === opts2.detail && !opts2.within && !opts2.cursor && startLine === 0) {
+    const prevArr = prevLines;
+    const curArr = lines;
+    let pfx = 0;
+    while (pfx < prevArr.length && pfx < curArr.length && prevArr[pfx] === curArr[pfx])
+      pfx++;
+    let sfx = 0;
+    while (sfx < prevArr.length - pfx && sfx < curArr.length - pfx && prevArr[prevArr.length - 1 - sfx] === curArr[curArr.length - 1 - sfx])
+      sfx++;
+    const removed = prevArr.slice(pfx, prevArr.length - sfx);
+    const added = curArr.slice(pfx, curArr.length - sfx);
+    if (!removed.length && !added.length) {
+      delta = { kind: "unchanged" };
+    } else {
+      const changes = [];
+      const n = Math.max(removed.length, added.length);
+      for (let i = 0;i < n; i++) {
+        if (i < removed.length && i < added.length && removed[i] !== added[i])
+          changes.push({ op: "replace", line: added[i], old: removed[i] });
+        else if (i < removed.length)
+          changes.push({ op: "remove", line: removed[i], old: removed[i] });
+        else
+          changes.push({ op: "add", line: added[i], old: "" });
+      }
+      delta = { kind: "delta", changes, removed, added };
+    }
+  }
   const full = restLines.join(`
 `);
-  const { text, truncated, bytes } = truncateAtBoundary(full, opts2.budget);
+  const { text, truncated, bytes } = delta && delta.kind !== "full" ? renderDeltaText(delta, lines, opts2.budget) : truncateAtBoundary(full, opts2.budget);
   let cursor;
-  if (truncated) {
+  if (truncated && !(delta && delta.kind !== "full")) {
     const kept = text.split(`
 `).length;
     cursor = Buffer.from(String(startLine + kept), "utf8").toString("base64");
   }
-  return { refs, byKey, list, text, truncated, bytes, cursor, startLine, totalLines: lines.length, elementCount: visible.length, folded };
+  return { refs, byKey, list, text, truncated, bytes, cursor, startLine, totalLines: lines.length, elementCount: visible.length, folded, lines, delta };
+}
+function renderDeltaText(delta, allLines, budget) {
+  if (delta.kind === "unchanged") {
+    const t = "（与上次快照相同，无变化）";
+    return { text: t, truncated: false, bytes: Buffer.byteLength(t, "utf8") };
+  }
+  const out = [`（delta：仅列出与上次快照的差异；共 ${allLines.length} 行，当前完整快照可用 browser_snapshot 重新获取）`];
+  for (const c2 of delta.changes) {
+    if (c2.op === "add")
+      out.push(`+ ${c2.line}`);
+    else if (c2.op === "remove")
+      out.push(`- ${c2.line}`);
+    else
+      out.push(`~ ${c2.line}`);
+  }
+  const full = out.join(`
+`);
+  const r = truncateAtBoundary(full, budget);
+  return { text: r.text, truncated: r.truncated, bytes: r.bytes };
 }
 function renderEntry(r, e, detail) {
   if (!e)
@@ -3854,12 +4103,24 @@ async function collectPageModel(ctx, opts2 = {}) {
   } catch {}
   return { elements, frames, isolatedWorlds };
 }
+function buildOptsWithDelta(ctx, detail) {
+  const o = { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor };
+  if (ctx.delta === true && ctx.previous) {
+    let curUrl = "";
+    try {
+      curUrl = ctx.page.url();
+    } catch {}
+    o.delta = true;
+    o.__url = curUrl;
+  }
+  return o;
+}
 async function takeSnapshotWithElements(ctx) {
   const detail = ctx.detail ?? "outline";
   const sid = nextSid();
   const gen = ctx.cursor ? ctx.previous?.gen ?? nextGen() : nextGen();
   const { elements, frames, isolatedWorlds } = await collectPageModel({ ...ctx, sid, detail }, { gen });
-  const built = buildModel(elements, { detail, within: ctx.within, budget: ctx.budget ?? DEFAULT_BUDGET, previous: ctx.previous, cursor: ctx.cursor });
+  const built = buildModel(elements, buildOptsWithDelta(ctx, detail));
   let url = "";
   try {
     url = ctx.page.url();
@@ -3887,7 +4148,9 @@ async function takeSnapshotWithElements(ctx) {
     elementCount: built.elementCount,
     bytes: built.bytes ?? Buffer.byteLength(built.text, "utf8"),
     folded: built.folded,
-    status
+    status,
+    lines: built.lines,
+    delta: built.delta
   };
   return { snap, elements };
 }
@@ -3899,6 +4162,260 @@ var init_snapshot = __esm(() => {
 });
 
 // packages/daemon/src/act/steps.ts
+function describeLocator(loc) {
+  const bits = [];
+  for (const k of ["role", "name", "label", "text", "placeholder", "testid", "selector"]) {
+    if (loc[k] !== undefined && loc[k] !== "")
+      bits.push(`${k}=${JSON.stringify(loc[k])}`);
+  }
+  if (loc.nth !== undefined)
+    bits.push(`nth=${loc.nth}`);
+  return bits.join(" ") || "(空定位器)";
+}
+function locatorOf(step) {
+  const t = step?.target;
+  return t && typeof t === "object" ? t : undefined;
+}
+function refText(step) {
+  if (step?.ref)
+    return String(step.ref);
+  const loc = locatorOf(step);
+  return loc ? `target(${describeLocator(loc)})` : String(step?.key ?? "");
+}
+function refOfMatched(tab2, m) {
+  const snap = tab2.snapshot;
+  if (!snap)
+    return;
+  const hits = [...snap.refs.values()].filter((e) => e.role === m.role && e.name === m.name);
+  return hits.length === 1 ? hits[0].ref : undefined;
+}
+async function describeObject(tab2, objectId) {
+  try {
+    const r = await tab2.cdp.send("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: `function(){
+        const el = this;
+        const tag = String(el.tagName || '').toLowerCase();
+        const exp = el.getAttribute && el.getAttribute('role');
+        const t = tag === 'input' ? (el.type || 'text').toLowerCase() : '';
+        let role = exp ? exp.trim().toLowerCase() : tag === 'a' && el.hasAttribute('href') ? 'link' : tag === 'button' ? 'button' : tag === 'select' ? (el.multiple ? 'listbox' : 'combobox') : tag === 'textarea' ? 'textbox' : tag === 'input' ? (t === 'checkbox' ? 'checkbox' : t === 'radio' ? 'radio' : ['submit','button','reset','image'].includes(t) ? 'button' : 'textbox') : roleGuess(tag);
+        const name = (el.getAttribute('aria-label') || (el.labels && el.labels.length ? [...el.labels].map(l => (l.innerText || '').trim()).join(' ') : '') || (el.tagName === 'INPUT' && ['button','submit','reset'].includes(el.type) ? el.value : '') || ((tag === 'a' || tag === 'button') ? ((el.innerText || '').trim().split('\\n')[0]) : '') || el.getAttribute('placeholder') || (el.innerText || '').trim().split('\\n')[0] || '').trim().replace(/\\s+/g, ' ').slice(0, 200);
+        const a = el.closest ? el.closest('a') : null;
+        const f = el.closest ? el.closest('form') : null;
+        return { role, name, tag, href: a ? (a.href || '') : '', download: !!(a && a.hasAttribute('download')) || !!el.hasAttribute('download'), inPasswordForm: !!(f && f.querySelector('input[type=password]')), disabled: !!el.disabled };
+      }`,
+      returnByValue: true
+    });
+    return r?.result?.value ?? { role: "", name: "", tag: "" };
+  } catch {
+    return { role: "", name: "", tag: "" };
+  }
+}
+async function locateInWorld(tab2, frameId, loc) {
+  const worldId = await ensureWorld(tab2, frameId);
+  const res = await tab2.cdp.send("Runtime.callFunctionOn", {
+    functionDeclaration: LOCATE_DECL,
+    executionContextId: worldId,
+    arguments: [{ value: loc }, { value: tab2.snapshot?.gen ?? -1 }],
+    returnByValue: false
+  });
+  if (res?.exceptionDetails)
+    return { errors: "EVAL", message: String(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "") };
+  if (res?.result?.objectId) {
+    const wrapId = res.result.objectId;
+    const elId = await (async () => {
+      try {
+        const r2 = await tab2.cdp.send("Runtime.callFunctionOn", {
+          objectId: wrapId,
+          functionDeclaration: `function(){ return (this && typeof this === 'object' && !this.nodeType && this.el && this.el.nodeType === 1) ? this.el : null }`,
+          returnByValue: false
+        });
+        return r2?.result?.objectId;
+      } catch {
+        return;
+      }
+    })();
+    if (elId)
+      return { el: elId, worldId, frameId };
+    const val = await tab2.cdp.send("Runtime.callFunctionOn", {
+      objectId: wrapId,
+      functionDeclaration: `function(){ const o = this || {}; return { matches: Array.isArray(o.matches) ? o.matches : [], total: typeof o.total === 'number' ? o.total : undefined, errors: o.errors } }`,
+      returnByValue: true
+    }).catch(() => null);
+    return val?.result?.value ?? { matches: [] };
+  }
+  if (res?.result?.value && typeof res.result.value === "object")
+    return res.result.value;
+  return { matches: [] };
+}
+async function locatedToTarget(tab2, frameId, loc) {
+  const r = await locateInWorld(tab2, frameId, loc);
+  if (r.errors === "BAD_SELECTOR")
+    return { found: false, matches: [], badSelector: true };
+  if (r.el) {
+    const info = await describeObject(tab2, r.el);
+    return { found: true, target: { kind: "direct", objectId: r.el, worldId: r.worldId, frameId, matched: { role: info.role, name: info.name, tag: info.tag } } };
+  }
+  return { found: false, matches: Array.isArray(r.matches) ? r.matches : [], ...typeof r.total === "number" ? { total: r.total } : {}, ...r.errors ? { errors: r.errors } : {} };
+}
+async function countLocator(tab2, loc) {
+  if (!loc || typeof loc !== "object")
+    return 0;
+  const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+  const r = await locateInWorld(tab2, frameId, loc).catch(() => null);
+  if (!r)
+    return 0;
+  if (r.el)
+    return 1;
+  if (typeof r.total === "number")
+    return r.total;
+  return Array.isArray(r.matches) ? r.matches.length : 0;
+}
+async function locateInOopif(tab2, loc) {
+  for (const fr of tab2.page.frames()) {
+    if (fr === tab2.page.mainFrame())
+      continue;
+    const key = frameKey(fr);
+    if (!key)
+      continue;
+    try {
+      const frames = [];
+      if (loc.testid)
+        frames.push({ ln: fr.getByTestId(loc.testid), desc: (m) => m });
+      if (loc.selector)
+        frames.push({ ln: fr.locator(loc.selector), desc: (m) => m });
+      if (loc.role)
+        frames.push({ ln: fr.getByRole(loc.role, loc.name ? { name: loc.name } : undefined), desc: (m) => m });
+      if (loc.label)
+        frames.push({ ln: fr.getByLabel(loc.label), desc: (m) => m });
+      if (loc.placeholder)
+        frames.push({ ln: fr.getByPlaceholder(loc.placeholder), desc: (m) => m });
+      if (loc.text)
+        frames.push({ ln: fr.getByText(loc.text), desc: (m) => m });
+      if (!frames.length)
+        continue;
+      for (const f of frames) {
+        const n = await f.ln.count().catch(() => 0);
+        if (!n)
+          continue;
+        if (n > 1 && (loc.nth === undefined || loc.nth === null)) {
+          const arr = [];
+          for (let i = 0;i < Math.min(n, 8); i++) {
+            const item = f.ln.nth(i);
+            const info = await item.evaluate((el) => ({ tag: String(el.tagName || "").toLowerCase(), role: el.getAttribute("role") || "", name: (el.getAttribute("aria-label") || el.innerText || el.value || "").trim().slice(0, 100) })).catch(() => ({ tag: "", role: "", name: "" }));
+            arr.push({ ...info, frameKey: key });
+          }
+          return { found: false, matches: arr };
+        }
+        const item = loc.nth !== undefined && loc.nth !== null ? f.ln.nth(Number(loc.nth)) : f.ln.first();
+        const h = await item.elementHandle({ timeout: 1500 }).catch(() => null);
+        if (!h)
+          continue;
+        const info = await h.evaluate((el) => ({ tag: String(el.tagName || "").toLowerCase(), role: el.getAttribute("role") || (el.tagName === "BUTTON" ? "button" : el.tagName === "A" ? "link" : el.tagName === "INPUT" ? el.type === "checkbox" ? "checkbox" : el.type === "radio" ? "radio" : "textbox" : ""), name: (el.getAttribute("aria-label") || el.innerText || el.value || "").trim().slice(0, 200) })).catch(() => ({ tag: "", role: "", name: "" }));
+        return { found: true, target: { kind: "oopif", oopif: { frame: fr, handle: h }, frameKey: key, matched: info } };
+      }
+    } catch {}
+  }
+  return { found: false, matches: [] };
+}
+async function resolveLocator(tab2, loc, timeoutMs2 = 1500) {
+  if (!loc || typeof loc !== "object" || !Object.keys(loc).some((k) => k !== "nth" && loc[k] !== undefined && loc[k] !== "")) {
+    throw new BrowserError(ErrorCodes.BAD_PARAMS, "target 为空：需要 role / name / label / text / placeholder / testid / selector 至少一个");
+  }
+  const deadline2 = Date.now() + Math.max(0, Math.min(Number(timeoutMs2) || 0, 15000));
+  let lastMatches = [];
+  let triedOopif = false;
+  for (;; ) {
+    const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+    const main = await locatedToTarget(tab2, frameId, loc);
+    if (main.found) {
+      const m = main.target.matched;
+      return { ...main.target, matched: { ...m, ref: refOfMatched(tab2, m) } };
+    }
+    if (main.badSelector)
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, `target.selector 不是合法的 CSS 选择器：${loc.selector}`);
+    if (main.matches.length === 1) {
+      lastMatches = main.matches;
+    } else if (main.matches.length > 1) {
+      if (loc.nth === undefined || loc.nth === null) {
+        throw new BrowserError(ErrorCodes.AMBIGUOUS, `定位器 ${describeLocator(loc)} 命中 ${main.matches.length} 个元素；请加 nth、更精确的 name，或先 browser_snapshot 用 ref`, { candidates: main.matches.slice(0, 5), locator: loc });
+      }
+      lastMatches = main.matches;
+    } else if (!triedOopif) {
+      triedOopif = true;
+      const oo = await locateInOopif(tab2, loc);
+      if (oo.found)
+        return oo.target;
+      if (oo.matches.length > 1 && (loc.nth === undefined || loc.nth === null)) {
+        throw new BrowserError(ErrorCodes.AMBIGUOUS, `定位器 ${describeLocator(loc)} 在跨域 iframe 里命中 ${oo.matches.length} 个元素；请加 nth 或更精确的 name`, { candidates: oo.matches.slice(0, 5), locator: loc });
+      }
+      if (oo.matches.length)
+        lastMatches = oo.matches;
+    }
+    if (Date.now() >= deadline2)
+      break;
+    await sleep(100);
+  }
+  if (lastMatches.length === 1) {
+    const m = lastMatches[0];
+    throw new BrowserError(ErrorCodes.NOT_FOUND, `定位器 ${describeLocator(loc)} 的 nth 越界（只有 1 个候选：${m.role} ${JSON.stringify(m.name)}）`, { candidates: lastMatches, locator: loc });
+  }
+  let candidates = lastMatches;
+  if (!candidates.length && loc.role) {
+    const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+    const r = await locateInWorld(tab2, frameId, { role: loc.role }).catch(() => null);
+    if (r && Array.isArray(r.matches))
+      candidates = r.matches;
+  }
+  throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到元素：${describeLocator(loc)}${candidates.length ? `（相似候选 ${candidates.length} 个，见 data.candidates）` : ""}`, candidates.length ? { candidates: candidates.slice(0, 5), locator: loc } : { locator: loc });
+}
+async function resolveTarget(tab2, step, opts2 = {}) {
+  const hasRef = typeof step.ref === "string" && step.ref !== "";
+  const loc = locatorOf(step);
+  if (hasRef && loc)
+    throw new BrowserError(ErrorCodes.BAD_PARAMS, "同一步不能同时给 ref 和 target：选一个（target 为语义定位器，ref 为当前快照的 @eN）");
+  if (!hasRef && !loc) {
+    if (step.type === "press" || step.type === "scroll" || step.type === "scrollTo" || step.type === "clickAt" || step.type === "moveTo" || step.type === "back" || step.type === "forward" || step.type === "reload")
+      return { rebound: false, worldId: -1 };
+    throw new BrowserError(ErrorCodes.BAD_PARAMS, `${step.type} 需要 ref（@eN）或 target（语义定位器）`);
+  }
+  if (loc) {
+    const lt = await resolveLocator(tab2, loc, opts2.timeoutMs ?? 1500);
+    if (lt.kind === "direct")
+      return { rebound: false, worldId: lt.worldId, objectId: lt.objectId, frameId: lt.frameId, matched: lt.matched };
+    return { rebound: false, worldId: -1, oopif: lt.oopif, matched: lt.matched };
+  }
+  const res = await resolveRef(tab2, step.ref);
+  const ref = step.ref;
+  if (res.oopif)
+    return { entry: res.entry, rebound: res.rebound, worldId: -1, oopif: res.oopif, matched: { role: res.entry.role, name: res.entry.name, tag: "", ref } };
+  return { entry: res.entry, rebound: res.rebound, worldId: res.worldId, matched: { role: res.entry.role, name: res.entry.name, tag: "", ref } };
+}
+async function objectIdFor(tab2, t) {
+  if (t.objectId)
+    return t.objectId;
+  if (!t.entry)
+    throw new BrowserError(ErrorCodes.NOT_FOUND, "无法定位元素（既没有 objectId 也没有 ref entry）");
+  return getObjectId(tab2, t.entry, t.worldId);
+}
+async function elementStateByObjectId(tab2, objectId) {
+  const r = await tab2.cdp.send("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration: `function(){ const r = this.getBoundingClientRect(); const cs = getComputedStyle(this);
+      const vis = !(cs.display === 'none' || cs.visibility === 'hidden' || r.width <= 0 || r.height <= 0);
+      const c = (this.type === 'checkbox' || this.type === 'radio') ? !!this.checked : undefined;
+      const v = (this.value !== undefined && this.value !== null && String(this.tagName).match(/INPUT|TEXTAREA|SELECT/)) ? String(this.value) : undefined;
+      return { visible: vis, ...(c !== undefined ? { checked: c } : {}), ...(v !== undefined ? { value: v } : {}) }; }`,
+    returnByValue: true
+  });
+  return r?.result?.value ?? { visible: false };
+}
+async function describeTargetForConfirm(tab2, t) {
+  if (!t?.objectId)
+    return;
+  const d = await describeObject(tab2, t.objectId);
+  return { name: d.name || t.matched?.name, href: d.href, download: d.download, inPasswordForm: d.inPasswordForm };
+}
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -4031,8 +4548,8 @@ async function hitTest(tab2, x, y, objectIdInWorld) {
     return { ok: true };
   }
 }
-async function scrollIntoViewAndRect(tab2, entry, worldId) {
-  const objectId = await getObjectId(tab2, entry, worldId);
+async function scrollIntoViewAndRect(tab2, entryOrObject, worldId) {
+  const objectId = typeof entryOrObject === "string" ? entryOrObject : await getObjectId(tab2, entryOrObject, worldId);
   await tab2.cdp.send("Runtime.callFunctionOn", {
     objectId,
     functionDeclaration: `function(){ const r = this.getBoundingClientRect();
@@ -4061,39 +4578,137 @@ async function pressKey(tab2, key, modifiers = 0) {
   await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: m.key, code: m.code, windowsVirtualKeyCode: m.keyCode, nativeVirtualKeyCode: m.keyCode, text: key === "Enter" ? "\r" : undefined, modifiers });
   await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: m.key, code: m.code, windowsVirtualKeyCode: m.keyCode, nativeVirtualKeyCode: m.keyCode, modifiers });
 }
+async function fillObject(tab2, objectId, text, mode, delayMs) {
+  const isEditable = await (async () => {
+    const r = await tab2.cdp.send("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: `function(){ return !!(this.isContentEditable || (this.getAttribute && this.getAttribute('contenteditable') !== null)); }`,
+      returnByValue: true
+    });
+    return !!r?.result?.value;
+  })();
+  if (mode === "fill") {
+    if (isEditable) {
+      await tab2.cdp.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: `function(){ this.focus(); const sel = getSelection(); const r = document.createRange(); r.selectNodeContents(this); sel.removeAllRanges(); sel.addRange(r); }`
+      }).catch(() => {});
+      await pressKey(tab2, "Backspace");
+    } else {
+      const selected = await tab2.cdp.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: `function(){ if (typeof this.select === 'function' && (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA')) { this.select(); return true; } return false; }`,
+        returnByValue: true
+      });
+      if (!selected?.result?.value) {
+        await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+        await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+      }
+      await pressKey(tab2, "Backspace");
+    }
+  }
+  if (mode === "type" && delayMs && delayMs > 0) {
+    for (const ch of Array.from(text)) {
+      await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, unmodifiedText: ch }).catch(() => {});
+      await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: ch }).catch(() => {});
+      await sleep(Math.max(1, Math.min(Number(delayMs) || 0, 2000)));
+    }
+  } else if (text)
+    await tab2.cdp.send("Input.insertText", { text });
+}
+async function clickObject(tab2, objectId, label, button = "left") {
+  const r = await scrollIntoViewAndRect(tab2, objectId, -1);
+  if (r.disabled)
+    throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${label} 处于 disabled 状态，无法点击`);
+  let hit = await hitTest(tab2, r.x, r.y, objectId);
+  let retried = false;
+  if (!hit.ok) {
+    await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: 'function(){ this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }) }' }).catch(() => {});
+    await sleep(80);
+    const r2 = await scrollIntoViewAndRect(tab2, objectId, -1);
+    hit = await hitTest(tab2, r2.x, r2.y, objectId);
+    if (hit.ok) {
+      await clickAt(tab2, r2.x, r2.y, button);
+      return { retried: true };
+    }
+    throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${label} 被遮挡：点击位置上方是 ${hit.top || "其他元素"}。可用 browser_snapshot(within) 查看遮挡层，或先关闭遮罩/弹层`, { obscured: true, ref: label, top: hit.top });
+  }
+  await clickAt(tab2, r.x, r.y, button);
+  return { retried };
+}
+async function fillObjectByHandle(tab2, objectId, text, mode = "fill") {
+  const r = await scrollIntoViewAndRect(tab2, objectId, -1);
+  if (r.disabled)
+    throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, "元素处于 disabled 状态");
+  await clickAt(tab2, r.x, r.y);
+  await sleep(20);
+  await fillObject(tab2, objectId, text, mode);
+}
+async function checkObjectByHandle(tab2, objectId, want) {
+  await tab2.cdp.send("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration: `function(want){ if (this.checked === want) return; this.click(); }`,
+    arguments: [{ value: want }],
+    returnByValue: true
+  });
+}
+async function selectObjectByHandle(tab2, objectId, value) {
+  const out = await tab2.cdp.send("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration: `function(val){
+      const dbgInfo = () => ({ tag: String(this && this.tagName), ty: typeof this, isSel: !!(this && this.options) });
+      if (!(this && String(this.tagName).toUpperCase() === 'SELECT')) return Object.assign({ ok: false, reason: 'not a select' }, dbgInfo());
+      {
+        const norm = (s) => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim().toLowerCase();
+        const opts = [...this.options];
+        const v = norm(val);
+        const want = String(val).trim();
+        const opt = opts.find(o => o.value === want)
+          || opts.find(o => norm(o.label || o.textContent || '') === v)
+          || opts.find(o => norm(o.value) === v)
+          || opts.find(o => norm(o.label || o.textContent || '').includes(v));
+        if (!opt) return { ok: false, options: opts.slice(0, 30).map(o => ({ value: o.value, label: (o.label || o.textContent || '').trim() })) };
+        this.value = opt.value;
+        // 触发 React/Vue 受控组件：用原生 setter 赋值后再派发事件（直接 this.value= 在受控组件上会被忽略）
+        try {
+          const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+          if (desc && desc.set) desc.set.call(this, opt.value); else this.value = opt.value;
+        } catch (e) { this.value = opt.value; }
+        this.dispatchEvent(new Event('input', { bubbles: true }));
+        this.dispatchEvent(new Event('change', { bubbles: true }));
+        return { ok: true, value: this.value, label: (opt.label || opt.textContent || '').trim() };
+      }
+    }`,
+    arguments: [{ value }],
+    returnByValue: true
+  });
+  const v = out.result?.value;
+  if (!v?.ok) {
+    throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在下拉框选择 ${JSON.stringify(value)}；${v?.options ? "可选值 " + JSON.stringify(v.options) : v?.reason ?? ""}（可用 browser_forms({op:"list"}) 看字段选项）`);
+  }
+  return v.label;
+}
 async function performStep(ctx) {
   const { tab: tab2, step } = ctx;
+  const t02 = Date.now();
+  const locateMs = Math.max(0, Math.min(1500, ctx.timeoutMs - (Date.now() - t02)));
+  const res = await resolveTarget(tab2, step, { timeoutMs: locateMs });
+  const matched = res.matched;
+  const rebound = res.rebound;
+  const label = res.matched?.ref ?? (res.matched ? `target(${res.matched.role} ${JSON.stringify(res.matched.name)})` : refText(step));
+  const withMatched = (r) => ({ ...r, ...matched ? { matched } : {} });
   switch (step.type) {
     case "click": {
-      const res = await resolveRef(tab2, step.ref);
       if (res.oopif) {
         const dis = await res.oopif.handle.evaluate((el) => !!el.disabled).catch(() => false);
         if (dis)
-          throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法点击`);
+          throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${label} 处于 disabled 状态，无法点击`);
         await oopifClickAct(res.oopif, { button: step.button ?? "left" });
-        return { rebound: res.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = res;
-      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
-      if (r.disabled)
-        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法点击`);
-      const oid = await getObjectId(tab2, entry, worldId);
-      let hit = await hitTest(tab2, r.x, r.y, oid);
-      if (!hit.ok) {
-        await tab2.cdp.send("Runtime.callFunctionOn", { objectId: oid, functionDeclaration: 'function(){ this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }) }' }).catch(() => {});
-        await sleep(80);
-        const r2 = await scrollIntoViewAndRect(tab2, entry, worldId);
-        hit = await hitTest(tab2, r2.x, r2.y, oid);
-        if (hit.ok) {
-          await clickAt(tab2, r2.x, r2.y, step.button ?? "left");
-          return { rebound, retried: true };
-        }
-      }
-      if (!hit.ok) {
-        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 被遮挡：点击位置上方是 ${hit.top || "其他元素"}。可用 browser_snapshot(within) 查看遮挡层，或先关闭遮罩/弹层`, { obscured: true, ref: step.ref, top: hit.top });
-      }
-      await clickAt(tab2, r.x, r.y, step.button ?? "left");
-      return { rebound };
+      const oid = await objectIdFor(tab2, res);
+      const r = await clickObject(tab2, oid, label, step.button ?? "left");
+      return withMatched({ rebound, ...r.retried ? { retried: true } : {} });
     }
     case "clickAt": {
       const x = Number(step.x), y = Number(step.y);
@@ -4110,30 +4725,28 @@ async function performStep(ctx) {
       return {};
     }
     case "dblclick": {
-      const res = await resolveRef(tab2, step.ref);
       if (res.oopif) {
         await oopifClickAct(res.oopif, { clickCount: 2 });
-        return { rebound: res.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = res;
-      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+      const oid = await objectIdFor(tab2, res);
+      const r = await scrollIntoViewAndRect(tab2, oid, -1);
       if (r.disabled)
-        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态，无法双击`);
+        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${label} 处于 disabled 状态，无法双击`);
       await clickAt(tab2, r.x, r.y, "left", 1);
       await sleep(40);
       await clickAt(tab2, r.x, r.y, "left", 2);
-      return { rebound };
+      return withMatched({ rebound });
     }
     case "rightClick": {
-      const res = await resolveRef(tab2, step.ref);
       if (res.oopif) {
         await oopifClickAct(res.oopif, { button: "right" });
-        return { rebound: res.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = res;
-      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+      const oid = await objectIdFor(tab2, res);
+      const r = await scrollIntoViewAndRect(tab2, oid, -1);
       await clickAt(tab2, r.x, r.y, "right");
-      return { rebound };
+      return withMatched({ rebound });
     }
     case "scrollTo": {
       if (step.ref) {
@@ -4144,11 +4757,11 @@ async function performStep(ctx) {
           } catch {}
           return {};
         }
-        const { entry, worldId } = sres;
-        await scrollIntoViewAndRect(tab2, entry, worldId);
+        await scrollIntoViewAndRect(tab2, sres.entry, sres.worldId);
         return {};
       }
       if (step.text) {
+        const text = step.text;
         const ok2 = await tab2.page.evaluate((t) => {
           const all = document.querySelectorAll("p,li,h1,h2,h3,h4,h5,h6,span,a,div,td,th,article,section");
           for (const el of all) {
@@ -4159,9 +4772,9 @@ async function performStep(ctx) {
             }
           }
           return false;
-        }, step.text).catch(() => false);
+        }, text).catch(() => false);
         if (!ok2)
-          throw new BrowserError(ErrorCodes.NOT_FOUND, `页面上找不到包含 ${JSON.stringify(step.text)} 的可见元素`);
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `页面上找不到包含 ${JSON.stringify(text)} 的可见元素`);
         return {};
       }
       const y = Number(step.y ?? 0), x = Number(step.x ?? 0);
@@ -4196,14 +4809,16 @@ async function performStep(ctx) {
     }
     case "fill":
     case "type": {
-      const fres = await resolveRef(tab2, step.ref);
-      if (fres.oopif) {
-        const h = fres.oopif.handle;
+      const text = String(step.text ?? "");
+      const delayMs = step.delay_ms;
+      const submit = step.submit;
+      if (res.oopif) {
+        const h = res.oopif.handle;
         const dis = await h.evaluate((el) => !!el.disabled).catch(() => false);
         if (dis)
-          throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态`);
-        await oopifClickAct(fres.oopif);
-        const editable = await oopifFocusEditable(fres.oopif);
+          throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${label} 处于 disabled 状态`);
+        await oopifClickAct(res.oopif);
+        const editable = await oopifFocusEditable(res.oopif);
         if (step.type === "fill") {
           if (editable) {
             await h.evaluate((el) => {
@@ -4226,140 +4841,81 @@ async function performStep(ctx) {
             await h.press("Backspace").catch(() => {});
           }
         }
-        if (step.text)
+        if (step.type === "type" && delayMs && delayMs > 0 && text)
+          await h.type(text, { delay: Math.max(1, Math.min(Number(delayMs) || 0, 2000)) }).catch(() => {});
+        else if (text)
           await h.evaluate((el, t) => {
             document.execCommand && document.execCommand("insertText", false, t);
-          }, step.text).catch(() => {});
-        if (step.type === "type" && step.submit)
+          }, text).catch(() => {});
+        if (step.type === "type" && submit)
           await h.press("Enter").catch(() => {});
-        return { rebound: fres.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = fres;
-      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+      const oid = await objectIdFor(tab2, res);
+      const r = await scrollIntoViewAndRect(tab2, oid, -1);
       if (r.disabled)
-        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${step.ref} 处于 disabled 状态`);
+        throw new BrowserError(ErrorCodes.BLOCKED_BY_POLICY, `${label} 处于 disabled 状态`);
       await clickAt(tab2, r.x, r.y);
       await sleep(30);
-      const isEditable = await (async () => {
-        const objectId = await getObjectId(tab2, entry, worldId);
-        const r = await tab2.cdp.send("Runtime.callFunctionOn", {
-          objectId,
-          functionDeclaration: `function(){ return !!(this.isContentEditable || this.getAttribute && this.getAttribute('contenteditable') !== null); }`,
-          returnByValue: true
-        });
-        return !!r?.result?.value;
-      })();
-      if (step.type === "fill") {
-        if (isEditable) {
-          const objectId = await getObjectId(tab2, entry, worldId);
-          await tab2.cdp.send("Runtime.callFunctionOn", {
-            objectId,
-            functionDeclaration: `function(){ this.focus(); const sel = getSelection(); const r = document.createRange(); r.selectNodeContents(this); sel.removeAllRanges(); sel.addRange(r); }`
-          }).catch(() => {});
-          await pressKey(tab2, "Backspace");
-        } else {
-          const objectId = await getObjectId(tab2, entry, worldId);
-          const selected = await tab2.cdp.send("Runtime.callFunctionOn", {
-            objectId,
-            functionDeclaration: `function(){ if (typeof this.select === 'function' && (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA')) { this.select(); return true; } return false; }`,
-            returnByValue: true
-          });
-          if (!selected?.result?.value) {
-            await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-            await tab2.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-          }
-          await pressKey(tab2, "Backspace");
-        }
-      }
-      if (step.text)
-        await tab2.cdp.send("Input.insertText", { text: step.text });
-      if (step.type === "type" && step.submit)
+      await fillObject(tab2, oid, text, step.type === "fill" ? "fill" : "type", delayMs);
+      if (step.type === "type" && submit)
         await pressKey(tab2, "Enter");
-      return { rebound };
+      return withMatched({ rebound });
     }
     case "select": {
-      const sres = await resolveRef(tab2, step.ref);
-      if (sres.oopif) {
+      const value = String(step.value ?? "");
+      if (res.oopif) {
         try {
-          await sres.oopif.handle.selectOption(step.value, { timeout: 5000 });
+          await res.oopif.handle.selectOption(value, { timeout: 5000 });
         } catch (e) {
-          throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在该 iframe 的下拉框 ${step.ref} 选择 ${JSON.stringify(step.value)}：${e?.message ?? e}`);
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在该 iframe 的下拉框 ${label} 选择 ${JSON.stringify(value)}：${e?.message ?? e}`);
         }
-        return { rebound: sres.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = sres;
-      const objectId = await getObjectId(tab2, entry, worldId);
-      const res = await tab2.cdp.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: `function(val){
-          if (this.tagName === 'SELECT') {
-            const opts = [...this.options];
-            const opt = opts.find(o => o.value === val) || opts.find(o => (o.label || o.textContent || '').trim() === val);
-            if (!opt) return { ok: false, options: opts.slice(0, 20).map(o => o.value) };
-            this.value = opt.value;
-            this.dispatchEvent(new Event('input', { bubbles: true }));
-            this.dispatchEvent(new Event('change', { bubbles: true }));
-            return { ok: true, value: this.value };
-          }
-          return { ok: false, reason: 'not a select' };
-        }`,
-        arguments: [{ value: step.value }],
-        returnByValue: true
-      });
-      const v = res.result?.value;
-      if (!v?.ok)
-        throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在下拉框 ${step.ref} 选择 ${JSON.stringify(step.value)}；${v?.options ? "可选值 " + JSON.stringify(v.options) : v?.reason ?? ""}`);
-      return { rebound };
+      const objectId = await objectIdFor(tab2, res);
+      await selectObjectByHandle(tab2, objectId, value);
+      return withMatched({ rebound });
     }
     case "check":
     case "uncheck": {
-      const res = await resolveRef(tab2, step.ref);
+      const want = step.type === "check";
       if (res.oopif) {
-        const want = step.type === "check";
         const cur = await res.oopif.handle.isChecked().catch(() => null);
         if (cur !== want)
           await res.oopif.handle.click({ timeout: 5000 });
-        return { rebound: res.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = res;
-      const objectId = await getObjectId(tab2, entry, worldId);
-      const want = step.type === "check";
-      await tab2.cdp.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: `function(want){ if (this.checked === want) return; this.click(); }`,
-        arguments: [{ value: want }],
-        returnByValue: true
-      });
-      return { rebound };
+      const objectId = await objectIdFor(tab2, res);
+      await checkObjectByHandle(tab2, objectId, want);
+      return withMatched({ rebound });
     }
     case "hover": {
-      const res = await resolveRef(tab2, step.ref);
       if (res.oopif) {
         try {
           await res.oopif.handle.hover({ timeout: 4000 });
         } catch {}
-        return { rebound: res.rebound };
+        return withMatched({ rebound });
       }
-      const { entry, rebound, worldId } = res;
-      const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+      const oid = await objectIdFor(tab2, res);
+      const r = await scrollIntoViewAndRect(tab2, oid, -1);
       await tab2.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
-      return { rebound };
+      return withMatched({ rebound });
     }
     case "press": {
-      if (step.ref) {
-        const res = await resolveRef(tab2, step.ref);
+      const key = String(step.key);
+      if (step.ref || step.target) {
         if (res.oopif) {
           await oopifClickAct(res.oopif);
-          await res.oopif.handle.press(step.key, { timeout: 4000 }).catch(() => {});
-          return { rebound: res.rebound };
+          await res.oopif.handle.press(key, { timeout: 4000 }).catch(() => {});
+          return withMatched({ rebound });
         }
-        const { entry, rebound, worldId } = res;
-        const r = await scrollIntoViewAndRect(tab2, entry, worldId);
+        const oid = await objectIdFor(tab2, res);
+        const r = await scrollIntoViewAndRect(tab2, oid, -1);
         await clickAt(tab2, r.x, r.y);
-        await pressKey(tab2, step.key);
-        return { rebound };
+        await pressKey(tab2, key);
+        return withMatched({ rebound });
       }
-      await pressKey(tab2, step.key);
+      await pressKey(tab2, key);
       return {};
     }
     case "scroll": {
@@ -4371,8 +4927,7 @@ async function performStep(ctx) {
           } catch {}
           return {};
         }
-        const { entry, worldId } = sres;
-        await scrollIntoViewAndRect(tab2, entry, worldId);
+        await scrollIntoViewAndRect(tab2, sres.entry, sres.worldId);
         if (!step.dy && !step.dx)
           return {};
       }
@@ -4380,23 +4935,23 @@ async function performStep(ctx) {
       return {};
     }
     case "upload": {
+      const paths = step.paths;
       const ures = await resolveRef(tab2, step.ref);
       if (ures.oopif) {
         try {
-          await ures.oopif.handle.setInputFiles(step.paths, { timeout: 5000 });
+          await ures.oopif.handle.setInputFiles(paths, { timeout: 5000 });
         } catch (e) {
           throw new BrowserError(ErrorCodes.NOT_FOUND, `无法在该 iframe 的文件输入框设置文件：${e?.message ?? e}`);
         }
         return { rebound: ures.rebound };
       }
-      const { entry, rebound, worldId } = ures;
-      const objectId = await getObjectId(tab2, entry, worldId);
-      const desc = await tab2.cdp.send("DOM.describeNode", { objectId });
-      const backendNodeId = desc?.node?.backendNodeId;
+      const objectId = await getObjectId(tab2, ures.entry, ures.worldId);
+      const desc2 = await tab2.cdp.send("DOM.describeNode", { objectId });
+      const backendNodeId = desc2?.node?.backendNodeId;
       if (!backendNodeId)
         throw new BrowserError(ErrorCodes.NOT_FOUND, "无法定位文件输入框");
-      await tab2.cdp.send("DOM.setFileInputFiles", { files: step.paths, backendNodeId });
-      return { rebound };
+      await tab2.cdp.send("DOM.setFileInputFiles", { files: paths, backendNodeId });
+      return { rebound: ures.rebound };
     }
     case "back":
     case "forward":
@@ -4414,12 +4969,13 @@ async function performStep(ctx) {
       throw new BrowserError(ErrorCodes.BAD_PARAMS, `未知动作类型：${step.type}`);
   }
 }
-var FIND_DECL, KEY_MAP;
+var LOCATE_DECL, FIND_DECL, KEY_MAP;
 var init_steps = __esm(() => {
   init_src();
   init_inject();
   init_snapshot();
   init_oopif();
+  LOCATE_DECL = LOCATE_FN.trim().replace(/^\(loc,\s*gen\)\s*=>/, "function(loc, gen)");
   FIND_DECL = FIND_BY_INDEX_FN.trim().replace(/^\(idx\)\s*=>/, "function(idx)");
   KEY_MAP = {
     Enter: { key: "Enter", code: "Enter", keyCode: 13 },
@@ -4439,20 +4995,66 @@ var init_steps = __esm(() => {
 });
 
 // packages/daemon/src/journal.ts
+var exports_journal = {};
+__export(exports_journal, {
+  attachTabEvents: () => attachTabEvents,
+  consoleErrorsSinceNav: () => consoleErrorsSinceNav,
+  createJournal: () => createJournal,
+  createNetState: () => createNetState,
+  failedRequestsSinceNav: () => failedRequestsSinceNav,
+  formatNet: () => formatNet,
+  hasFetchRules: () => hasFetchRules,
+  inflightRequests: () => inflightRequests,
+  installValueWatch: () => installValueWatch,
+  setBlockPattern: () => setBlockPattern,
+  syncFetch: () => syncFetch,
+  urlMatchPattern: () => urlMatchPattern
+});
+function urlMatchPattern(target, pattern) {
+  if (!pattern)
+    return true;
+  const m = pattern.match(/^\/(.+)\/([dgimsuvy]*)$/);
+  if (m) {
+    try {
+      return new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i").test(target);
+    } catch {
+      return false;
+    }
+  }
+  if (pattern.includes("*")) {
+    const BS = String.fromCharCode(92);
+    const esc = pattern.split("*").map((p) => p.replace(/[.+?^${}()|[]\/]/g, BS + "$&")).join(".*");
+    return new RegExp("^" + esc + "$").test(target);
+  }
+  return target === pattern || target.includes(pattern);
+}
 function createJournal() {
   const entries = [];
   let seq = 0;
+  const consoleEntries = [];
   return {
     entries,
-    push(kind, text) {
+    consoleEntries,
+    push(kind, text, meta) {
       seq++;
-      entries.push({ seq, ts: Date.now(), kind, text });
+      entries.push(meta ? { seq, ts: Date.now(), kind, text, meta } : { seq, ts: Date.now(), kind, text });
       if (entries.length > JOURNAL_MAX)
         entries.splice(0, entries.length - JOURNAL_MAX);
       return seq;
     },
+    pushConsole(c2) {
+      seq++;
+      const entry = { seq, ts: Date.now(), ...c2 };
+      consoleEntries.push(entry);
+      if (consoleEntries.length > CONSOLE_MAX)
+        consoleEntries.splice(0, consoleEntries.length - CONSOLE_MAX);
+      return entry.seq;
+    },
     get cursor() {
       return seq;
+    },
+    get consoleCursor() {
+      return consoleEntries.length ? consoleEntries[consoleEntries.length - 1].seq : 0;
     },
     since(since, limit, kinds) {
       let items = entries.filter((e) => e.seq > since);
@@ -4463,7 +5065,22 @@ function createJournal() {
   };
 }
 function createNetState() {
-  return { requests: new Map, order: [], blocked: [], lastActivityAt: 0 };
+  return { requests: new Map, order: [], blocked: [], mock: [], rewrite: [], lastActivityAt: 0 };
+}
+function markNavigation(tab2) {
+  tab2.net.navMark = { ts: Date.now(), journalSeq: tab2.journal.cursor, consoleSeq: tab2.journal.consoleCursor, netSeq };
+}
+function consoleErrorsSinceNav(tab2) {
+  const since = tab2.net.navMark?.consoleSeq ?? 0;
+  return tab2.journal.consoleEntries.filter((c2) => c2.seq > since && (c2.level === "error" || c2.level === "exception"));
+}
+function failedRequestsSinceNav(tab2) {
+  const since = tab2.net.navMark?.netSeq ?? 0;
+  return tab2.net.order.filter((r) => r.seq > since && (r.failed || (r.status ?? 0) >= 400));
+}
+function inflightRequests(tab2) {
+  const now = Date.now();
+  return tab2.net.order.filter((r) => !r.finished && !r.failed && now - r.ts < 30000).length;
 }
 function attachTabEvents(tab2, cdp) {
   const j = tab2.journal;
@@ -4478,6 +5095,18 @@ function attachTabEvents(tab2, cdp) {
       resourceType: p.type,
       ts: Date.now()
     };
+    try {
+      if (p.request?.headers) {
+        const h = {};
+        for (const [k, v] of Object.entries(p.request.headers)) {
+          const lk = k.toLowerCase();
+          h[k] = lk === "authorization" || lk === "cookie" ? "••••" : String(v).slice(0, 200);
+        }
+        req.reqHeaders = h;
+      }
+      if (p.request?.postData)
+        req.postData = String(p.request.postData).slice(0, 2048);
+    } catch {}
     tab2.net.requests.set(req.id, req);
     tab2.net.order.push(req);
     tab2.net.lastActivityAt = Date.now();
@@ -4498,6 +5127,15 @@ function attachTabEvents(tab2, cdp) {
       return;
     req.status = Number(p.response?.status ?? 0);
     req.resourceType = req.resourceType ?? p.type;
+    try {
+      req.mime = String(p.response?.mimeType ?? "") || undefined;
+      req.durationMs = Date.now() - req.ts;
+      const rh = {};
+      for (const [k, v] of Object.entries(p.response?.headers ?? {})) {
+        rh[k] = k.toLowerCase() === "set-cookie" ? "••••" : String(v).slice(0, 200);
+      }
+      req.respHeaders = rh;
+    } catch {}
     tab2.net.lastActivityAt = Date.now();
     if (req.status >= 400)
       j.push("network", `HTTP ${req.status} ${req.method} ${req.url}`);
@@ -4526,11 +5164,13 @@ function attachTabEvents(tab2, cdp) {
     if (frame.parentId)
       return;
     j.push("navigate", `→ ${cleanUrl(frame.url)}`);
+    markNavigation(tab2);
     tab2.onNavigate?.();
   });
   cdp.on("Page.navigatedWithinDocument", (e) => {
     const p = e.params ?? e;
     j.push("navigate", `# ${cleanUrl(p.url)}`);
+    markNavigation(tab2);
   });
   cdp.on("Page.javascriptDialogOpening", (e) => {
     const p = e.params ?? e;
@@ -4542,17 +5182,33 @@ function attachTabEvents(tab2, cdp) {
   });
   cdp.on("Runtime.consoleAPICalled", (e) => {
     const p = e.params ?? e;
-    if (p.type !== "error" && p.type !== "warning")
-      return;
-    const text = (p.args ?? []).map((a) => a.value ?? a.description ?? "").join(" ").slice(0, 160);
-    j.push("console", `${p.type}: ${text}`);
+    const level = String(p.type ?? "log");
+    const text = (p.args ?? []).map((a) => a.value ?? a.description ?? "").join(" ").slice(0, 400);
+    let loc;
+    try {
+      const st = p.stackTrace?.callFrames?.[0];
+      if (st)
+        loc = `${st.url || st.scriptId}:${st.lineNumber + 1}:${st.columnNumber + 1}`;
+    } catch {}
+    j.pushConsole({ level, text, ...loc ? { loc } : {} });
+    if (level === "error" || level === "warning")
+      j.push("console", `${level}: ${text.slice(0, 160)}`);
   });
   cdp.on("Runtime.exceptionThrown", (e) => {
     const p = e.params ?? e;
     const d = p.exceptionDetails ?? {};
-    const text = String(d.exception?.description ?? d.text ?? "").split(`
-`)[0].slice(0, 160);
-    j.push("exception", text);
+    const full = String(d.exception?.description ?? d.text ?? "");
+    const lines = full.split(`
+`);
+    const text = lines[0].slice(0, 400);
+    const stack = lines.slice(1, 5).map((l) => l.trim()).filter(Boolean).join(" | ").slice(0, 500) || undefined;
+    let loc;
+    try {
+      if (d.url)
+        loc = `${d.url}:${(d.lineNumber ?? 0) + 1}:${(d.columnNumber ?? 0) + 1}`;
+    } catch {}
+    j.pushConsole({ level: "exception", text, ...stack ? { stack } : {}, ...loc ? { loc } : {} });
+    j.push("exception", text.slice(0, 160));
   });
   cdp.on("DOM.documentUpdated", () => {
     j.push("dom", "DOM updated");
@@ -4560,6 +5216,39 @@ function attachTabEvents(tab2, cdp) {
   cdp.on("Fetch.requestPaused", async (e) => {
     const p = e.params ?? e;
     const url = String(p.request?.url ?? "");
+    const mk = tab2.net.mock.find((m) => urlMatchPattern(url, m.pattern));
+    if (mk) {
+      try {
+        if (mk.delayMs && mk.delayMs > 0)
+          await new Promise((r) => setTimeout(r, Math.min(Number(mk.delayMs) || 0, 30000)));
+        const headers = { "content-type": "application/json; charset=utf-8" };
+        if (mk.headers)
+          for (const [k, v] of Object.entries(mk.headers))
+            headers[k.toLowerCase()] = String(v);
+        if (mk.headers && !Object.keys(mk.headers).some((k) => k.toLowerCase() === "content-type"))
+          headers["content-type"] = "text/plain; charset=utf-8";
+        await cdp.send("Fetch.fulfillRequest", {
+          requestId: p.requestId,
+          responseCode: Number(mk.status ?? 200),
+          responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
+          body: Buffer.from(String(mk.body ?? ""), "utf8").toString("base64")
+        });
+        j.push("network", `mocked ${p.request?.method ?? "GET"} ${url}`);
+        try {
+          for (const r of tab2.net.order)
+            if (r.url === p.request?.url?.slice(0, 160) && !r.finished)
+              r.mocked = true;
+        } catch {}
+      } catch {}
+      return;
+    }
+    const rw = tab2.net.rewrite.find((r) => urlMatchPattern(url, r.pattern));
+    if (rw) {
+      try {
+        await cdp.send("Fetch.continueRequest", { requestId: p.requestId, url: rw.url });
+      } catch {}
+      return;
+    }
     if (tab2.net.blocked.some((pat) => url.includes(pat))) {
       try {
         await cdp.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" });
@@ -4580,8 +5269,14 @@ async function setBlockPattern(cdp, net, op, pattern) {
   } else if (op === "clear") {
     net.blocked = [];
   }
+  await syncFetch(cdp, net);
+}
+function hasFetchRules(net) {
+  return net.blocked.length > 0 || net.mock.length > 0 || net.rewrite.length > 0;
+}
+async function syncFetch(cdp, net) {
   try {
-    if (net.blocked.length) {
+    if (hasFetchRules(net)) {
       await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
     } else {
       await cdp.send("Fetch.disable");
@@ -4594,16 +5289,17 @@ function formatNet(net, limit = 30) {
     return "（没有网络请求）";
   const lines = list.map((r) => {
     const st = r.failed ? `✗ ${r.error}` : r.status ? String(r.status) : r.finished ? "…" : "…";
-    return `${st} ${r.method} ${r.url}${r.resourceType ? ` (${r.resourceType})` : ""}`;
+    return `#${r.seq} ${st} ${r.method} ${r.url}${r.resourceType ? ` (${r.resourceType})` : ""}${r.mocked ? " [mock]" : ""}`;
   });
   const failed = net.order.filter((r) => r.failed).length;
   const errs = net.order.filter((r) => (r.status ?? 0) >= 400).length;
-  const head = `最近 ${list.length} 条（共 ${net.order.length} 条，失败 ${failed}，HTTP≥400 ${errs}，拦截规则 ${net.blocked.length}）`;
+  const head = `最近 ${list.length} 条（共 ${net.order.length} 条，失败 ${failed}，HTTP≥400 ${errs}，拦截规则 ${net.blocked.length}，mock ${net.mock?.length ?? 0}，rewrite ${net.rewrite?.length ?? 0}）`;
   return head + `
 ` + lines.join(`
 `);
 }
-var JOURNAL_MAX = 500, NET_MAX = 300, netSeq = 0;
+function installValueWatch() {}
+var JOURNAL_MAX = 500, NET_MAX = 300, CONSOLE_MAX = 300, netSeq = 0;
 
 // packages/daemon/src/policy.ts
 function defaultPolicy() {
@@ -4707,15 +5403,251 @@ var init_policy = __esm(() => {
   DOWNLOAD_EXT = /\.(zip|exe|msi|dmg|pkg|apk|tar|gz|7z|rar|pdf|docx?|xlsx?|pptx?)(\?|#|$)/i;
 });
 
-// packages/daemon/src/trace.ts
-import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
+// packages/daemon/src/assert_core.ts
+import { writeFileSync as writeFileSync2, readdirSync as readdirSync3, statSync as statSync3, unlinkSync } from "node:fs";
 import { join as join4 } from "node:path";
+function urlMatch2(target, pattern) {
+  if (!pattern)
+    return true;
+  const m = pattern.match(/^\/(.+)\/([dgimsuvy]*)$/);
+  if (m) {
+    try {
+      return new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i").test(target);
+    } catch {
+      return false;
+    }
+  }
+  if (pattern.includes("*")) {
+    const esc = pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+    return new RegExp("^" + esc + "$").test(target);
+  }
+  return target === pattern || target.includes(pattern);
+}
+function hasCheck(o) {
+  return ["url", "text", "selector", "ref", "target", "visible", "checked", "value", "count", "no_console_errors", "no_failed_requests"].some((k) => o[k] !== undefined && o[k] !== "");
+}
+async function readElementState(tab2, o) {
+  const loc = o.target && typeof o.target === "object" ? o.target : undefined;
+  if (loc) {
+    const steps = await Promise.resolve().then(() => (init_steps(), {}));
+    const t = await resolveLocator(tab2, loc, 1200).catch((e) => e);
+    if (t instanceof Error || !t)
+      return { found: false };
+    try {
+      if (t.kind === "oopif") {
+        const info = await t.oopif.handle.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return { visible: !(cs.display === "none" || cs.visibility === "hidden" || r.width <= 0 || r.height <= 0), checked: el.type === "checkbox" || el.type === "radio" ? !!el.checked : undefined, value: el.value !== undefined && el.value !== null && String(el.tagName).match(/INPUT|TEXTAREA|SELECT/) ? String(el.value) : undefined };
+        }).catch(() => ({ found: false }));
+        return { found: true, ...info, matched: t.matched };
+      }
+      const state = await elementStateByObjectId(tab2, t.objectId);
+      return { found: true, ...state, matched: t.matched };
+    } catch {
+      return { found: false };
+    }
+  }
+  const sel = o.selector || o.ref || "";
+  if (!sel)
+    return { found: false };
+  if (sel.startsWith("@")) {
+    try {
+      const steps = await Promise.resolve().then(() => (init_steps(), {}));
+      const res = await resolveRef(tab2, sel);
+      if (res.oopif) {
+        const info = await res.oopif.handle.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return { visible: !(cs.display === "none" || cs.visibility === "hidden" || r.width <= 0 || r.height <= 0), checked: el.type === "checkbox" || el.type === "radio" ? !!el.checked : undefined, value: el.value !== undefined && el.value !== null && String(el.tagName).match(/INPUT|TEXTAREA|SELECT/) ? String(el.value) : undefined };
+        }).catch(() => ({ found: false }));
+        return { found: true, ...info };
+      }
+      const state = await elementStateByObjectId(tab2, await getObjectId(tab2, res.entry, res.worldId));
+      return { found: true, ...state };
+    } catch {
+      return { found: false };
+    }
+  }
+  const res = await tab2.page.evaluate((arg) => {
+    let el = null;
+    try {
+      el = document.querySelector(arg.sel);
+    } catch {
+      el = null;
+    }
+    if (!el)
+      return { found: false };
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const vis = !(cs.display === "none" || cs.visibility === "hidden" || r.width <= 0 || r.height <= 0);
+    return { found: true, visible: vis, checked: el.type === "checkbox" || el.type === "radio" ? !!el.checked : undefined, value: el.value !== undefined && el.value !== null && String(el.tagName).match(/INPUT|TEXTAREA|SELECT/) ? String(el.value) : undefined };
+  }, { sel }).catch(() => ({ found: false }));
+  return res;
+}
+async function runChecks(tab2, o) {
+  if (!hasCheck(o))
+    throw Object.assign(new Error("需要至少一个条件（text / url / selector / target / visible / checked / value / count / no_console_errors / no_failed_requests）"), { code: "BAD_PARAMS" });
+  const checks = [];
+  const add = (name, ok2, expected, actual) => {
+    checks.push({ name, ok: ok2, expected, actual });
+  };
+  if (o.url !== undefined) {
+    const cur = tab2.page.url();
+    add("url", urlMatch2(cur, String(o.url)), o.url, cur);
+  }
+  if (o.text !== undefined) {
+    const t = String(o.text);
+    const has = await tab2.page.evaluate((x) => (document.body?.innerText ?? "").includes(x), t).catch(() => false);
+    add("text", has, t, has ? "found" : "not found");
+  }
+  const wantState = o.visible !== undefined || o.checked !== undefined || o.value !== undefined;
+  const selAny = o.selector || o.ref || o.target;
+  if (selAny && wantState) {
+    const res = await readElementState(tab2, o);
+    if (o.visible !== undefined)
+      add("visible", !!res.found && !!res.visible === !!o.visible, o.visible, res.found ? !!res.visible : "element not found");
+    if (o.checked !== undefined)
+      add("checked", !!res.found && !!res.checked === !!o.checked, o.checked, res.found ? !!res.checked : "element not found");
+    if (o.value !== undefined)
+      add("value", !!res.found && String(res.value ?? "") === String(o.value), o.value, res.found ? res.value : "element not found");
+  }
+  if (o.count !== undefined) {
+    let n = 0;
+    if (o.target && typeof o.target === "object") {
+      const steps = await Promise.resolve().then(() => (init_steps(), {}));
+      n = await countLocator(tab2, o.target).catch(() => 0);
+    } else if (o.selector) {
+      n = await tab2.page.evaluate((x) => {
+        try {
+          return document.querySelectorAll(x).length;
+        } catch {
+          return 0;
+        }
+      }, o.selector).catch(() => 0);
+    }
+    add("count", n === Number(o.count), Number(o.count), n);
+  }
+  if (o.no_console_errors) {
+    const errs = consoleErrorsSinceNav(tab2);
+    add("no_console_errors", errs.length === 0, 0, errs.slice(-3).map((e) => ({ level: e.level, text: e.text.slice(0, 200), loc: e.loc })));
+  }
+  if (o.no_failed_requests) {
+    const fails = failedRequestsSinceNav(tab2);
+    add("no_failed_requests", fails.length === 0, 0, fails.slice(-5).map((r) => ({ status: r.status ?? r.error, method: r.method, url: r.url })));
+  }
+  const ok2 = checks.every((c2) => c2.ok);
+  const fmt = (v) => {
+    try {
+      const s2 = JSON.stringify(v);
+      return s2 === undefined ? "undefined" : s2;
+    } catch {
+      return String(v);
+    }
+  };
+  return { ok: ok2, checks, message: ok2 ? "✓ 全部通过" : checks.filter((c2) => !c2.ok).map((c2) => `✗ ${c2.name}: 期望 ${fmt(c2.expected)}，实际 ${fmt(c2.actual).slice(0, 300)}`).join("；") };
+}
+async function runChecksUntil(tab2, o, timeoutMs2 = 5000) {
+  const deadline2 = Date.now() + Math.max(0, Math.min(Number(timeoutMs2) || 0, 60000));
+  for (;; ) {
+    const r = await runChecks(tab2, o);
+    if (r.ok || Date.now() >= deadline2)
+      return r;
+    await new Promise((res) => setTimeout(res, 120));
+  }
+}
+function rotateReports(dir, keep = 50) {
+  try {
+    const files = readdirSync3(dir).filter((f) => f.endsWith("-fail.md")).map((f) => ({ f, t: statSync3(join4(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const x of files.slice(keep)) {
+      try {
+        unlinkSync(join4(dir, x.f));
+        const j = join4(dir, x.f.replace(/-fail\.md$/, "-fail.json"));
+        try {
+          unlinkSync(j);
+        } catch {}
+      } catch {}
+    }
+  } catch {}
+}
+async function buildEvidence(tab2, opts2) {
+  const dirs = paths();
+  ensureDir(dirs.reports);
+  ensureDir(dirs.shots);
+  const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15);
+  const base = `${ts}-${Math.random().toString(36).slice(2, 6)}`;
+  const mdPath = join4(dirs.reports, `${base}-fail.md`);
+  const jsonPath = join4(dirs.reports, `${base}-fail.json`);
+  const shotPath = join4(dirs.shots, `evidence-${base}.png`);
+  let screenshot;
+  try {
+    await tab2.page.screenshot({ path: shotPath, type: "png", timeout: 5000 });
+    screenshot = shotPath;
+  } catch {}
+  const consoleErrs = consoleErrorsSinceNav(tab2).slice(-20).map((e) => ({ level: e.level, text: e.text.slice(0, 300), loc: e.loc, stack: e.stack?.slice(0, 300) }));
+  const failedReqs = failedRequestsSinceNav(tab2).slice(-20).map((r) => ({ status: r.status ?? r.error, method: r.method, url: r.url, resourceType: r.resourceType }));
+  const recent = tab2.journal.entries.slice(-10).map((e) => ({ seq: e.seq, kind: e.kind, text: e.text }));
+  const url = tab2.page.url();
+  const report = {
+    ts: Date.now(),
+    sessionId: opts2.sessionId,
+    tab: tab2.id,
+    sid: opts2.sid,
+    url,
+    title: opts2.title ?? "",
+    checks: opts2.checks,
+    message: opts2.message,
+    consoleErrors: consoleErrs,
+    failedRequests: failedReqs,
+    recentJournal: recent,
+    screenshot
+  };
+  try {
+    writeFileSync2(jsonPath, JSON.stringify(report, null, 2), "utf8");
+  } catch {}
+  const lines = [];
+  lines.push(`# 断言失败证据包 ${new Date(report.ts).toISOString()}`);
+  lines.push(`URL: ${url}`);
+  if (opts2.title)
+    lines.push(`标题: ${opts2.title}`);
+  lines.push(`tab=${tab2.id} sid=${opts2.sid ?? ""} session=${opts2.sessionId ?? ""}`);
+  lines.push("", "## 断言", ...opts2.checks.map((c2) => `- ${c2.ok ? "✓" : "✗"} ${c2.name}: 期望 ${JSON.stringify(c2.expected)}，实际 ${JSON.stringify(c2.actual).slice(0, 200)}`));
+  lines.push("", `## Console 错误（自上次导航以来，${consoleErrs.length} 条）`);
+  if (!consoleErrs.length)
+    lines.push("- （无）");
+  for (const e of consoleErrs)
+    lines.push(`- [${e.level}] ${e.text.slice(0, 200)}${e.loc ? ` (${e.loc})` : ""}`);
+  lines.push("", `## 失败请求（自上次导航以来，${failedReqs.length} 条）`);
+  if (!failedReqs.length)
+    lines.push("- （无）");
+  for (const r of failedReqs)
+    lines.push(`- ${r.method} ${r.url} → ${r.status}`);
+  lines.push("", "## 最近事件");
+  for (const e of recent)
+    lines.push(`- #${e.seq} [${e.kind}] ${e.text.slice(0, 200)}`);
+  if (screenshot)
+    lines.push("", `截图: ${screenshot}`);
+  const md = lines.join(`
+`);
+  try {
+    writeFileSync2(mdPath, md, "utf8");
+  } catch {}
+  rotateReports(dirs.reports, 50);
+  return { path: mdPath, md, ...screenshot ? { screenshot } : {} };
+}
+var init_assert_core = __esm(() => {
+  init_paths();
+});
+
+// packages/daemon/src/trace.ts
+import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync3, statSync as statSync4 } from "node:fs";
+import { join as join5 } from "node:path";
 function tracePath(sessionId2) {
-  const dir = join4(paths().data, "traces");
+  const dir = join5(paths().data, "traces");
   if (!existsSync4(dir))
     mkdirSync3(dir, { recursive: true });
   const safe = sessionId2.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) || "default";
-  return join4(dir, `${safe}.jsonl`);
+  return join5(dir, `${safe}.jsonl`);
 }
 function redact(value, depth = 0) {
   if (depth > 6)
@@ -4752,7 +5684,11 @@ function redact(value, depth = 0) {
   for (const [k, v] of Object.entries(value)) {
     if (SECRET_KEY.test(k) && (typeof v === "string" || typeof v === "number"))
       out[k] = "••••";
-    else
+    else if (k === "values" && v && typeof v === "object") {
+      const maskMap = (x) => x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([kk, vv]) => [kk, typeof vv === "string" ? "••••(" + vv.length + ")" : Array.isArray(vv) ? vv.map(maskMap) : maskMap(vv)])) : typeof x === "string" ? "••••(" + x.length + ")" : x;
+      const maskArr = (x) => x.map((it) => it && typeof it === "object" ? Object.fromEntries(Object.entries(it).map(([kk, vv]) => [kk, kk === "label" || kk === "name" || kk === "ref" || kk === "op" ? vv : typeof vv === "string" ? "••••(" + vv.length + ")" : vv])) : maskMap(it));
+      out[k] = Array.isArray(v) ? maskArr(v) : maskMap(v);
+    } else
       out[k] = redact(v, depth + 1);
   }
   return out;
@@ -4770,7 +5706,7 @@ function traceInfo(sessionId2) {
   let bytes = 0;
   try {
     if (existsSync4(p)) {
-      bytes = statSync3(p).size;
+      bytes = statSync4(p).size;
       entries = readFileSync3(p, "utf8").split(`
 `).filter(Boolean).length;
     }
@@ -4796,9 +5732,9 @@ var init_trace = __esm(() => {
 });
 
 // packages/daemon/src/main.ts
-import { existsSync as existsSync5, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync5, readFileSync as readFileSync4, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 import { createServer } from "node:http";
 
 // node_modules/.bun/ws@8.23.3/node_modules/ws/wrapper.mjs
@@ -4819,6 +5755,7 @@ init_paths();
 init_src();
 init_paths();
 import { createRequire as createRequire2 } from "node:module";
+import { spawn as spawnChild } from "node:child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync2, rmSync, writeFileSync } from "node:fs";
 import { join as join3 } from "node:path";
 
@@ -5003,6 +5940,7 @@ class Kernel {
   tempDir;
   savedEnv;
   generation = 0;
+  child;
   onDisconnected;
   constructor(opts2) {
     this.opts = opts2;
@@ -5038,17 +5976,67 @@ class Kernel {
     process.env.TEMP = this.tempDir;
     process.env.TMPDIR = this.tempDir;
     const userDataDir = join3(this.tempDir, "profile");
+    try {
+      mkdirSync2(userDataDir, { recursive: true });
+    } catch {}
     const { chromium } = playwright();
-    const server = await chromium.launchServer({
-      executablePath: this.resolution.executablePath,
-      headless,
-      args: this.buildArgs(),
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      handleSIGHUP: false
-    });
+    let server;
+    let browser;
+    if (process.platform === "win32") {
+      const args = [
+        `--user-data-dir=${userDataDir}`,
+        "--remote-debugging-port=0",
+        "--no-sandbox",
+        "--no-startup-window",
+        ...headless ? ["--headless", "--hide-scrollbars", "--mute-audio", "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"] : [],
+        ...this.buildArgs()
+      ];
+      const child = spawnChild(this.resolution.executablePath, args, {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env }
+      });
+      this.child = child;
+      const wsEndpoint = await new Promise((resolve, reject) => {
+        let buf = "";
+        const timer = setTimeout(() => reject(new BrowserError(ErrorCodes.INTERNAL, `内核 15s 内未就绪（未输出 DevTools ws 地址）：${buf.slice(0, 300)}`)), 15000);
+        const onData = (d) => {
+          buf += String(d);
+          const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
+          if (m) {
+            clearTimeout(timer);
+            resolve(m[1].trim());
+          }
+        };
+        child.stdout?.on("data", onData);
+        child.stderr?.on("data", onData);
+        child.once("exit", (code2) => {
+          clearTimeout(timer);
+          reject(new BrowserError(ErrorCodes.INTERNAL, `内核进程提前退出（code ${code2}）：${buf.slice(0, 300)}`));
+        });
+        child.once("error", (e) => {
+          clearTimeout(timer);
+          reject(new BrowserError(ErrorCodes.INTERNAL, `无法启动内核：${String(e?.message ?? e).slice(0, 200)}`));
+        });
+      });
+      browser = await chromium.connectOverCDP(wsEndpoint);
+      server = { wsEndpoint: () => wsEndpoint, close: async () => {
+        try {
+          child.kill();
+        } catch {}
+      } };
+    } else {
+      server = await chromium.launchServer({
+        executablePath: this.resolution.executablePath,
+        headless,
+        args: this.buildArgs(),
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false
+      });
+      browser = await chromium.connect(server.wsEndpoint());
+    }
     this.server = server;
-    const browser = await chromium.connect(server.wsEndpoint());
     this.browser = browser;
     this.generation++;
     const myGen = this.generation;
@@ -5057,6 +6045,10 @@ class Kernel {
         return;
       this.browser = undefined;
       this.server = undefined;
+      try {
+        this.child?.kill();
+      } catch {}
+      this.child = undefined;
       try {
         this.onDisconnected?.();
       } catch {}
@@ -5075,8 +6067,6 @@ class Kernel {
     const vp = this.opts.viewport ?? { width: 1280, height: 800 };
     const context = await this.browser.newContext({
       viewport: vp,
-      locale: "zh-CN",
-      timezoneId: "Asia/Shanghai",
       acceptDownloads: true
     });
     return context;
@@ -5100,6 +6090,10 @@ class Kernel {
     } catch {}
     this.browser = undefined;
     this.server = undefined;
+    try {
+      this.child?.kill();
+    } catch {}
+    this.child = undefined;
     if (this.savedEnv) {
       if (this.savedEnv.tmp === undefined)
         delete process.env.TMP;
@@ -5204,7 +6198,7 @@ function installScreencast(state, cdp, onFrame) {
 // packages/daemon/src/session.ts
 init_policy();
 init_paths();
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 import { randomBytes } from "node:crypto";
 
 // packages/daemon/src/session-ext.ts
@@ -5212,7 +6206,7 @@ init_src();
 init_paths();
 init_snapshot();
 init_inject();
-import { join as join5 } from "node:path";
+import { join as join6 } from "node:path";
 import { existsSync as existsSyncImpl, unlinkSync as unlinkSyncImpl } from "node:fs";
 
 // packages/daemon/src/read/extract.ts
@@ -5375,6 +6369,225 @@ function formatTables(tables) {
 
 `);
 }
+
+// packages/daemon/src/session-ext.ts
+init_assert_core();
+
+// packages/daemon/src/forms/form_fns.ts
+var FORM_HELPERS = String.raw`
+  const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
+  const isVisible = (el) => {
+    if (!el || el.nodeType !== 1) return false
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  }
+  const labelOf = (el) => {
+    let t = '', src = ''
+    if (el.labels && el.labels.length) { t = [...el.labels].map(l => (l.innerText || l.textContent || '')).join(' '); src = 'label' }
+    if (!norm(t)) { const lb = el.getAttribute && el.getAttribute('aria-labelledby'); if (lb) { t = lb.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => (n.innerText || '').trim()).filter(Boolean).join(' '); if (norm(t)) src = 'aria-labelledby' } }
+    if (!norm(t) && el.getAttribute) { const a = el.getAttribute('aria-label'); if (a && norm(a)) { t = a; src = 'aria-label' } }
+    if (!norm(t)) { const ph = el.getAttribute && el.getAttribute('placeholder'); if (ph && norm(ph)) { t = ph; src = 'placeholder' } }
+    if (!norm(t)) { const tit = el.getAttribute && el.getAttribute('title'); if (tit && norm(tit)) { t = tit; src = 'title' } }
+    if (!norm(t)) { const nm = el.getAttribute && el.getAttribute('name'); if (nm && norm(nm)) { t = nm; src = 'name' } }
+    if (!norm(t) && el.id) { t = el.id; src = 'id' }
+    return { text: norm(t).replace(/[:：]\s*$/, ''), source: src }
+  }
+  const errorOf = (el) => {
+    let err = ''
+    try { if (el.willValidate && !el.checkValidity() && el.validationMessage) err = el.validationMessage } catch (e) { /* ignore */ }
+    if (!err && el.getAttribute && el.getAttribute('aria-invalid') === 'true') {
+      const ids = (el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)
+      const t = ids.map(id => document.getElementById(id)).filter(Boolean).map(n => (n.innerText || n.textContent || '').trim()).filter(Boolean).join(' ')
+      if (t) err = t
+    }
+    return norm(err).slice(0, 200)
+  }
+  const isField = (el) => {
+    const tag = el.tagName
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true
+    if (tag === 'INPUT') { const t = String(el.type || 'text').toLowerCase(); return !['hidden', 'submit', 'button', 'reset', 'image', 'file'].includes(t) }
+    return false
+  }
+`;
+var FORMS_FN = String.raw`(mode) => {
+${FORM_HELPERS}
+  const fieldsOf = (root) => [...root.querySelectorAll('input,textarea,select')].filter(isField)
+  const fieldOf = (el) => {
+    const tag = String(el.tagName || '').toLowerCase()
+    const type = tag === 'input' ? String(el.type || 'text').toLowerCase() : tag === 'select' ? 'select' : 'textarea'
+    const lab = labelOf(el)
+    let value
+    if (type === 'checkbox' || type === 'radio') value = !!el.checked
+    else if (type === 'password') value = el.value ? '••••' : ''
+    else if (tag === 'select') value = el.multiple ? [...el.selectedOptions].map(o => o.value) : (el.value || '')
+    else value = String(el.value ?? (el.isContentEditable ? el.innerText : '') ?? '').slice(0, 200)
+    const options = tag === 'select' ? [...el.options].slice(0, 60).map(o => ({ value: o.value, label: (o.label || o.textContent || '').trim(), selected: o.selected })) : undefined
+    const invalid = (() => { try { return (el.willValidate && !el.checkValidity()) || (el.getAttribute && el.getAttribute('aria-invalid') === 'true') } catch (e) { return false } })()
+    const err = errorOf(el)
+    return {
+      tag, type, name: el.getAttribute('name') || undefined, id: el.id || undefined,
+      label: lab.text || undefined, labelSource: lab.source || undefined,
+      placeholder: el.getAttribute('placeholder') || undefined,
+      required: !!el.required, disabled: !!el.disabled, readonly: !!el.readOnly,
+      value, checked: type === 'checkbox' || type === 'radio' ? !!el.checked : undefined,
+      options, invalid, error: err || undefined, password: type === 'password',
+    }
+  }
+  const submitOf = (form) => {
+    const b = form.querySelector('button[type=submit],input[type=submit],button:not([type])')
+    if (!b || !isVisible(b)) return undefined
+    return { text: norm(b.innerText || b.value || b.getAttribute('aria-label') || '').slice(0, 60), disabled: !!b.disabled }
+  }
+  const forms = [...document.forms]
+  const out = []
+  const build = (idx, form, fields, synthetic) => {
+    const visible = fields.filter(isVisible)
+    const errs = []
+    if (form) {
+      for (const n of form.querySelectorAll('[role=alert],[role=alertdialog],[aria-live=assertive],[aria-live=polite]')) {
+        if (!isVisible(n)) continue
+        const t = norm(n.innerText || ''); if (t) errs.push(t.slice(0, 200))
+      }
+    }
+    const sub = form ? submitOf(form) : undefined
+    return { index: idx, name: form ? (form.getAttribute('name') || form.id || undefined) : undefined, action: form ? (form.getAttribute('action') || '') : '', method: form ? (form.getAttribute('method') || 'get') : '', synthetic: !!synthetic, fields: visible.map(fieldOf), ...(sub ? { submit: sub } : {}), errors: errs.slice(0, 10) }
+  }
+  forms.forEach((form, i) => out.push(build(i, form, fieldsOf(form), false)))
+  // 不在 <form> 里的可见字段（SPA 常见）：合成为一个 synthetic 表单
+  const orphans = [...document.querySelectorAll('input,textarea,select')].filter(el => isField(el) && !el.form && !(el.closest && el.closest('form')) && isVisible(el))
+  if (orphans.length) out.push(build(forms.length, null, orphans, true))
+  // 信号
+  const allFields = out.flatMap(f => f.fields)
+  const loginWall = allFields.some(x => x.password)
+  const otp = allFields.some(x => {
+    const s = [x.name, x.id, x.label, x.placeholder].filter(Boolean).join(' ').toLowerCase()
+    return x.type === 'one-time-code' || x.placeholder === 'one-time-code' || /验证码|校验码|动态码|otp|one-time|verification code|sms code|2fa/.test(s)
+  })
+  let captcha = false
+  try { captcha = !!document.querySelector('iframe[src*="captcha" i],iframe[src*="hcaptcha" i],iframe[src*="turnstile" i],.g-recaptcha,.h-captcha,[class*="captcha" i],[id*="captcha" i]') } catch (e) { /* ignore */ }
+  const cookieBanner = (() => {
+    const all = [...document.querySelectorAll('div,section,aside,dialog,footer')].filter(el => {
+      if (!isVisible(el)) return false
+      const cs = getComputedStyle(el)
+      if (cs.position !== 'fixed' && cs.position !== 'sticky' && !/cookie|隐私|privacy/i.test(el.id || '') && !/cookie|consent|privacy/i.test(el.getAttribute('class') || '')) return false
+      const t = (el.innerText || '').toLowerCase()
+      return t.length > 0 && t.length < 2000 && /cookie|隐私|privacy|同意|consent|接受|accept/.test(t)
+    })
+    for (const el of all) {
+      const btns = [...el.querySelectorAll('button,a,[role=button]')].filter(isVisible).slice(0, 8).map(b => {
+        const t = norm(b.innerText || b.getAttribute('aria-label') || '').slice(0, 60)
+        const act = /接受|同意|allow|accept|ok/i.test(t) ? 'accept' : /必要|essential|reject|拒绝|decline/i.test(t) ? 'necessary' : 'other'
+        return { text: t, action: act }
+      })
+      if (btns.length) return { text: norm(el.innerText || '').slice(0, 160), buttons: btns }
+    }
+    return null
+  })()
+  const hints = []
+  if (loginWall) hints.push('登录墙：表单含密码框（可考虑 browser_handoff）')
+  if (otp) hints.push('需要一次性验证码（OTP）')
+  if (captcha) hints.push('检测到人机验证（captcha）')
+  if (cookieBanner) hints.push('存在 Cookie 同意条（只提示，不会自动点击；请自行决定是否点击）')
+  const result = { url: location.href, forms: out, signals: { loginWall, otp, captcha, cookieBanner }, hints }
+  if (mode === 'validate') {
+    const invalid = []
+    for (const f of out) for (const x of f.fields) if (x.invalid || x.error) invalid.push({ label: x.label || x.name || x.placeholder || '(无名)', name: x.name, message: x.error || '(invalid)' })
+    const formErrors = out.flatMap(f => f.errors)
+    return { ...result, ok: invalid.length === 0 && formErrors.length === 0, invalid: invalid.slice(0, 50), formErrors: formErrors.slice(0, 20) }
+  }
+  return result
+}`;
+var FORM_POINTERS_FN = String.raw`() => {
+${FORM_HELPERS}
+  const forms = [...document.forms]
+  const list = []
+  const add = (root) => { for (const el of root.querySelectorAll('input,textarea,select')) if (isField(el) && isVisible(el)) list.push(el) }
+  for (const form of forms) add(form)
+  const orphanRoot = { querySelectorAll: (s) => [...document.querySelectorAll(s)].filter(el => isField(el) && !el.form && !(el.closest && el.closest('form')) && isVisible(el)) }
+  add(orphanRoot)
+  window.__aibf = list
+  return list.map((el) => ({ label: labelOf(el).text, name: el.getAttribute('name') || '', id: el.id || '', type: el.tagName === 'INPUT' ? String(el.type || 'text').toLowerCase() : el.tagName.toLowerCase(), tag: el.tagName.toLowerCase() }))
+}`;
+var EXTRACT_JSONLD_FN = String.raw`() => {
+  const out = []; let invalid = 0
+  for (const s of document.querySelectorAll('script[type="application/ld+json" i]')) {
+    const raw = (s.textContent || '').trim(); if (!raw) continue
+    try {
+      const j = JSON.parse(raw)
+      const push = (x) => { if (x && typeof x === 'object') out.push(x) }
+      if (Array.isArray(j)) j.forEach(push)
+      else if (j && Array.isArray(j['@graph'])) { push(j); j['@graph'].forEach(push) }
+      else push(j)
+    } catch (e) { invalid++ }
+  }
+  return { items: out.slice(0, 50), invalid }
+}`;
+var EXTRACT_META_FN = String.raw`() => {
+  const m = (sel, attr) => { const el = document.querySelector(sel); return el ? (el.getAttribute(attr) || '') : '' }
+  const og = {}, twitter = {}
+  for (const el of document.querySelectorAll('meta[property^="og:"]')) og[el.getAttribute('property').slice(3)] = (el.getAttribute('content') || '').slice(0, 500)
+  for (const el of document.querySelectorAll('meta[name^="twitter:"]')) twitter[el.getAttribute('name').slice(8)] = (el.getAttribute('content') || '').slice(0, 500)
+  const alternates = []
+  for (const el of document.querySelectorAll('link[rel="alternate"]')) alternates.push({ hreflang: el.getAttribute('hreflang') || '', href: el.getAttribute('href') || '', type: el.getAttribute('type') || '' })
+  const icons = []
+  for (const el of document.querySelectorAll('link[rel~="icon"]')) icons.push({ rel: el.getAttribute('rel') || '', href: el.getAttribute('href') || '', sizes: el.getAttribute('sizes') || '' })
+  const canonical = m('link[rel="canonical"]', 'href')
+  return {
+    title: (document.title || '').slice(0, 300), description: m('meta[name="description"]', 'content').slice(0, 500),
+    canonical: canonical ? (() => { try { return new URL(canonical, location.href).href } catch (e) { return canonical } })() : '',
+    lang: document.documentElement.getAttribute('lang') || '', viewport: m('meta[name="viewport"]', 'content'),
+    og, twitter, alternates: alternates.slice(0, 20), icons: icons.slice(0, 10),
+  }
+}`;
+var EXTRACT_FEEDS_FN = String.raw`() => {
+  const out = []
+  for (const el of document.querySelectorAll('link[rel="alternate"]')) {
+    const type = (el.getAttribute('type') || '').toLowerCase()
+    if (/rss|atom|json|xml/.test(type) || /feed/i.test(el.getAttribute('href') || '')) out.push({ href: el.getAttribute('href') || '', type, title: el.getAttribute('title') || '' })
+  }
+  return out.slice(0, 30)
+}`;
+var EXTRACT_FIELDS_FN = String.raw`(spec) => {
+  const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
+  const root = spec.within ? document.querySelector(spec.within) : document
+  if (!root) return { ok: false, reason: 'within not found' }
+  const fields = spec.fields || {}
+  const names = Object.keys(fields)
+  const cols = {}
+  let n = 0
+  for (const name of names) {
+    const f = fields[name] || {}
+    let els = []
+    try { els = [...root.querySelectorAll(f.selector)] } catch (e) { return { ok: false, reason: 'bad selector: ' + name, field: name } }
+    const vals = []
+    for (const el of els) {
+      let v = ''
+      if (!f.attr || f.attr === 'text') v = norm(el.innerText || el.textContent || '')
+      else if (f.attr === 'href' || f.attr === 'src') { const a = el.getAttribute(f.attr); v = a ? (() => { try { return new URL(a, location.href).href } catch (e) { return a } })() : '' }
+      else v = el.getAttribute(f.attr) || ''
+      if (f.regex) {
+        try {
+          // 支持 /pattern/flags 与裸 pattern 两种写法
+          const rs = String(f.regex); const rp = rs.match(/^\/(.+)\/([a-z]*)$/);
+          const re = rp ? new RegExp(rp[1], rp[2]) : new RegExp(rs)
+          const mm = v.match(re); v = mm ? (mm[1] !== undefined ? mm[1] : mm[0]) : ''
+        } catch (e) { /* bad regex: keep raw */ }
+      }
+      vals.push(v.slice(0, 2048))
+    }
+    cols[name] = vals
+    if (vals.length > n) n = vals.length
+  }
+  const rows = []
+  for (let i = 0; i < n; i++) {
+    const r = {}
+    for (const name of names) { r[name] = cols[name][i] !== undefined ? cols[name][i] : null }
+    rows.push(r)
+  }
+  return { ok: true, rows, counts: Object.fromEntries(names.map(n => [n, cols[n].length])) }
+}`;
 
 // packages/daemon/src/session-ext.ts
 function assertHttpUrl(url) {
@@ -5541,7 +6754,7 @@ function installSessionExt(SessionManager) {
     const dir = paths().shots;
     ensureDir(dir);
     const jpegish = typeof opts2.quality === "number";
-    const out = join5(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${jpegish ? "jpg" : "png"}`);
+    const out = join6(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${jpegish ? "jpg" : "png"}`);
     let restore;
     if (opts2.annotate) {
       restore = await annotateSnapshot(tab2);
@@ -5676,7 +6889,7 @@ function installSessionExt(SessionManager) {
     const urlMatch = (target, pattern) => {
       if (!pattern)
         return true;
-      const m = pattern.match(/^\/(.*)\/([a-z]*)$/);
+      const m = pattern.match(/^\/(.+)\/([dgimsuvy]*)$/);
       if (m) {
         try {
           return new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i").test(target);
@@ -5784,6 +6997,118 @@ function installSessionExt(SessionManager) {
     s2.toolCalls++;
     return { value: v };
   };
+  proto.consoleLog = function(sessionId2, opts2) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2)
+      return { items: [], total: 0, cursor: 0 };
+    const tab2 = this.tab(s2, opts2.tab);
+    const since = Number(opts2.since ?? 0);
+    const levels = opts2.level ? String(opts2.level).split(",").map((x) => x.trim()).filter(Boolean) : undefined;
+    const list = tab2.journal.consoleEntries;
+    let items = list.filter((e) => e.seq > since);
+    if (levels?.length)
+      items = items.filter((e) => levels.includes(e.level));
+    const total = items.length;
+    const limit = Math.max(1, Math.min(Number(opts2.limit ?? 30) || 30, 200));
+    items = items.slice(-limit);
+    const cursor = list.length ? list[list.length - 1].seq : since;
+    if (opts2.clear)
+      tab2.journal.consoleEntries.length = 0;
+    return { items, total, cursor };
+  };
+  proto.pdf = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const dir = paths().shots;
+    ensureDir(dir);
+    const out = opts2.path && /^[\w./\\:-]+$/.test(opts2.path) ? String(opts2.path) : join6(dir, `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pdf`);
+    const params = { printBackground: opts2.printBackground !== false, landscape: !!opts2.landscape };
+    if (opts2.format)
+      params.paperWidth = paperSize(opts2.format).w;
+    if (opts2.format)
+      params.paperHeight = paperSize(opts2.format).h;
+    if (typeof opts2.scale === "number")
+      params.scale = Math.max(0.1, Math.min(2, opts2.scale));
+    let data;
+    try {
+      const r = await tab2.cdp.send("Page.printToPDF", params);
+      data = String(r?.data ?? "");
+    } catch (e) {
+      throw new BrowserError(ErrorCodes.INTERNAL, `PDF 导出失败：${String(e?.message ?? e).slice(0, 200)}（需无头内核；有头模式不可用）`);
+    }
+    if (!data)
+      throw new BrowserError(ErrorCodes.INTERNAL, "PDF 导出失败：Page.printToPDF 没返回数据");
+    const buf = Buffer.from(data, "base64");
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(out, buf);
+    s2.toolCalls++;
+    return { path: out, bytes: buf.length };
+  };
+  function paperSize(format) {
+    const f = String(format).toUpperCase();
+    if (f === "A3")
+      return { w: 11.7, h: 16.5 };
+    if (f === "A5")
+      return { w: 5.8, h: 8.3 };
+    if (f === "LETTER")
+      return { w: 8.5, h: 11 };
+    if (f === "LEGAL")
+      return { w: 8.5, h: 14 };
+    if (f === "A4")
+      return { w: 8.27, h: 11.7 };
+    return { w: 8.27, h: 11.7 };
+  }
+  proto.axTree = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    try {
+      await tab2.cdp.send("Accessibility.enable");
+    } catch {}
+    const r = await tab2.cdp.send("Accessibility.getFullAXTree");
+    const nodes = r?.nodes ?? [];
+    const byId = new Map;
+    for (const n of nodes)
+      byId.set(n.nodeId, n);
+    const lines = [];
+    const maxLines = Math.max(10, Math.min(Number(opts2.maxLines ?? 300) || 300, 1000));
+    const walk = (node, depth) => {
+      if (!node || lines.length >= maxLines)
+        return;
+      const role = String(node.role?.value ?? "");
+      const name = String(node.name?.value ?? "").replace(/\s+/g, " ").slice(0, 100);
+      const skip = node.ignored || role === "InlineTextBox" || role === "none" || role === "generic" && !name;
+      if (skip) {
+        for (const cid of node.childIds ?? [])
+          walk(byId.get(cid), depth);
+        return;
+      }
+      const props = [];
+      for (const p of node.properties ?? []) {
+        const k = String(p.name ?? "");
+        const v = p.value?.value;
+        if (k === "checked" || k === "disabled" || k === "expanded" || k === "selected" || k === "required" || k === "focusable") {
+          if (v && v !== "false" && v !== "undefined")
+            props.push(`${k}=${v}`);
+        } else if (k === "level" && v !== undefined)
+          props.push(`level=${v}`);
+      }
+      lines.push(" ".repeat(depth * 2) + role + (name ? ` "${name}"` : "") + (props.length ? " [" + props.join(" ") + "]" : ""));
+      for (const cid of node.childIds ?? [])
+        walk(byId.get(cid), depth + 1);
+    };
+    for (const n of nodes)
+      if (!n.parentId)
+        walk(n, 0);
+    if (!lines.length) {
+      for (const n of nodes.slice(0, maxLines))
+        walk(n, 0);
+    }
+    const tr = truncateBytes(lines.join(`
+`), Number(opts2.budget ?? 8000) || 8000);
+    const text = tr.text;
+    s2.toolCalls++;
+    return { text, lines: lines.length, truncated: lines.length >= maxLines || tr.truncated, nodeCount: nodes.length };
+  };
   proto.net = async function(sessionId2, opts2) {
     const s2 = await this.ensure(sessionId2);
     const tab2 = this.tab(s2, opts2.tab);
@@ -5796,9 +7121,288 @@ function installSessionExt(SessionManager) {
       s2.toolCalls++;
       return { text: `拦截规则：${tab2.net.blocked.length ? tab2.net.blocked.join(", ") : "（无）"}` };
     }
+    const journalMod = await Promise.resolve().then(() => ({}));
+    if (op === "mock") {
+      if (!opts2.pattern)
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "mock 需要 pattern（URL 子串、* 通配或 /正则/）");
+      const rule = { pattern: String(opts2.pattern), status: opts2.status, headers: opts2.headers, body: opts2.body, delayMs: opts2.delay_ms };
+      const idx = tab2.net.mock.findIndex((m) => m.pattern === rule.pattern);
+      if (idx >= 0) {
+        tab2.net.mock[idx] = rule;
+      } else {
+        tab2.net.mock.push(rule);
+      }
+      await syncFetch(tab2.cdp, tab2.net);
+      tab2.journal.push("action", `net mock ${rule.pattern} → ${rule.status ?? 200}`);
+      s2.toolCalls++;
+      return { text: `mock 规则（${tab2.net.mock.length}）：
+` + tab2.net.mock.map((m) => `- ${m.pattern} → ${m.status ?? 200}${m.body ? " " + String(m.body).slice(0, 80) : ""}`).join(`
+`) };
+    }
+    if (op === "unmock") {
+      if (!opts2.pattern)
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "unmock 需要 pattern");
+      tab2.net.mock = tab2.net.mock.filter((m) => m.pattern !== opts2.pattern);
+      await syncFetch(tab2.cdp, tab2.net);
+      s2.toolCalls++;
+      return { text: `mock 规则（${tab2.net.mock.length}）：${tab2.net.mock.map((m) => m.pattern).join(", ") || "（无）"}` };
+    }
+    if (op === "mock-clear") {
+      tab2.net.mock = [];
+      await syncFetch(tab2.cdp, tab2.net);
+      s2.toolCalls++;
+      return { text: "已清空所有 mock 规则" };
+    }
+    if (op === "rewrite") {
+      if (!opts2.pattern || !opts2.url)
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "rewrite 需要 pattern 与 url");
+      const idx = tab2.net.rewrite.findIndex((r) => r.pattern === opts2.pattern);
+      if (idx >= 0) {
+        tab2.net.rewrite[idx] = { pattern: String(opts2.pattern), url: String(opts2.url) };
+      } else {
+        tab2.net.rewrite.push({ pattern: String(opts2.pattern), url: String(opts2.url) });
+      }
+      await syncFetch(tab2.cdp, tab2.net);
+      tab2.journal.push("action", `net rewrite ${opts2.pattern} → ${opts2.url}`);
+      s2.toolCalls++;
+      return { text: `rewrite 规则（${tab2.net.rewrite.length}）：
+` + tab2.net.rewrite.map((r) => `- ${r.pattern} → ${r.url}`).join(`
+`) };
+    }
+    if (op === "rewrite-clear") {
+      tab2.net.rewrite = [];
+      await syncFetch(tab2.cdp, tab2.net);
+      s2.toolCalls++;
+      return { text: "已清空所有 rewrite 规则" };
+    }
+    if (op === "detail") {
+      const id = String(opts2.id ?? "");
+      if (!id)
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "detail 需要 id（browser_net list 里的请求 id 可用 seq；也可用序号）");
+      let req = tab2.net.requests.get(id);
+      if (!req) {
+        const n = Number(id);
+        if (Number.isFinite(n))
+          req = tab2.net.order.find((r) => r.seq === n);
+      }
+      if (!req)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到网络请求 ${id}（请求表最多保留最近 ${tab2.net.order.length} 条）`);
+      let body = req.body;
+      let bodyTruncated = false;
+      if (opts2.with_body && body === undefined) {
+        try {
+          const r = await tab2.cdp.send("Network.getResponseBody", { requestId: req.id });
+          let t = String(r?.body ?? "");
+          if (r?.base64Encoded) {
+            try {
+              t = Buffer.from(t, "base64").toString("utf8");
+            } catch {}
+          }
+          if (t.length > 8192) {
+            t = t.slice(0, 8192);
+            bodyTruncated = true;
+          }
+          body = t;
+          req.body = t;
+          req.bodyTruncated = bodyTruncated;
+        } catch (e) {
+          throw new BrowserError(ErrorCodes.NOT_FOUND, `取不到响应体（可能已被浏览器丢弃或尚未完成）；${String(e?.message ?? e).slice(0, 120)}`);
+        }
+      }
+      s2.toolCalls++;
+      return {
+        id: req.id,
+        seq: req.seq,
+        url: req.url,
+        method: req.method,
+        resourceType: req.resourceType,
+        status: req.status ?? null,
+        mime: req.mime ?? null,
+        failed: !!req.failed,
+        error: req.error,
+        durationMs: req.durationMs ?? null,
+        mocked: !!req.mocked,
+        reqHeaders: req.reqHeaders,
+        respHeaders: req.respHeaders,
+        postData: req.postData,
+        ...opts2.with_body ? { body: body ?? null, bodyTruncated } : {}
+      };
+    }
     s2.toolCalls++;
-    await Promise.resolve();
     return { text: formatNet(tab2.net, opts2.limit ?? 30) };
+  };
+  proto.media = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const kinds = ((opts2.kinds?.length) ? opts2.kinds : ["audio", "video", "image"]).map((k) => String(k).toLowerCase());
+    const isAudioUrl = (u, mime, rt) => {
+      const m = String(mime ?? "").toLowerCase();
+      if (m.startsWith("audio/"))
+        return true;
+      if (rt && /audio/i.test(rt))
+        return true;
+      return /\.(mp3|m4a|aac|ogg|oga|wav|flac|opus|wma)(\?|#|$)/i.test(u);
+    };
+    const isVideoUrl = (u, mime, rt) => {
+      const m = String(mime ?? "").toLowerCase();
+      if (m.startsWith("video/"))
+        return true;
+      if (rt && /video/i.test(rt))
+        return true;
+      return /\.(mp4|webm|mov|mkv|m3u8|ts|flv|avi)(\?|#|$)/i.test(u);
+    };
+    const isImageUrl = (u, mime, rt) => {
+      const m = String(mime ?? "").toLowerCase();
+      if (m.startsWith("image/"))
+        return true;
+      if (rt && /image/i.test(rt))
+        return true;
+      return /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)(\?|#|$)/i.test(u);
+    };
+    const want = (u, mime, rt) => {
+      if (kinds.includes("audio") && isAudioUrl(u, mime, rt))
+        return "audio";
+      if (kinds.includes("video") && isVideoUrl(u, mime, rt))
+        return "video";
+      if (kinds.includes("image") && isImageUrl(u, mime, rt))
+        return "image";
+      return "";
+    };
+    const items = [];
+    const seen = new Set;
+    if (opts2.net !== false) {
+      for (const r of tab2.net.order) {
+        if (r.failed)
+          continue;
+        const k = want(r.url, r.mime, r.resourceType);
+        if (!k)
+          continue;
+        const key = "net:" + r.url;
+        if (seen.has(key))
+          continue;
+        seen.add(key);
+        items.push({ kind: k, url: r.url, source: "net", mime: r.mime, status: r.status, resourceType: r.resourceType });
+      }
+    }
+    if (opts2.in_page !== false) {
+      try {
+        const pageItems = await tab2.page.evaluate(() => {
+          const out = [];
+          const abs = (u) => {
+            try {
+              return new URL(u, location.href).href;
+            } catch {
+              return u;
+            }
+          };
+          for (const el of Array.from(document.querySelectorAll("audio, video"))) {
+            const tag = el.tagName.toLowerCase();
+            const srcs = [];
+            if (el.currentSrc)
+              srcs.push(el.currentSrc);
+            if (el.src)
+              srcs.push(el.src);
+            for (const s2 of Array.from(el.querySelectorAll("source")))
+              if (s2.src)
+                srcs.push(s2.src);
+            for (const u of srcs)
+              out.push({ kind: tag, url: abs(u), source: "dom", current: !!el.currentSrc && u === el.currentSrc, playing: !el.paused && !el.ended, title: el.getAttribute("title") || el.getAttribute("aria-label") || "", duration: Number.isFinite(el.duration) ? Math.round(el.duration * 10) / 10 : undefined });
+          }
+          for (const el of Array.from(document.querySelectorAll("img"))) {
+            const u = el.currentSrc || el.src;
+            if (u)
+              out.push({ kind: "image", url: abs(u), source: "dom", title: el.alt || el.getAttribute("aria-label") || "" });
+          }
+          for (const el of Array.from(document.querySelectorAll("[data-src], [data-url], [data-audio], [data-video]"))) {
+            for (const a of ["data-src", "data-url", "data-audio", "data-video"]) {
+              const v = el.getAttribute(a);
+              if (v)
+                out.push({ kind: /\.(mp3|m4a|aac|ogg|wav|flac)/i.test(v) ? "audio" : /\.(mp4|webm|mov|m3u8)/i.test(v) ? "video" : "image", url: abs(v), source: "dom", title: el.getAttribute("alt") || el.getAttribute("aria-label") || "" });
+            }
+          }
+          return out;
+        }).catch(() => []);
+        for (const it of pageItems) {
+          if (!it?.url)
+            continue;
+          const k = want(it.url, undefined, it.kind) || (["audio", "video", "image"].includes(it.kind) ? it.kind : "");
+          if (!k || !kinds.includes(k))
+            continue;
+          const key = "dom:" + it.url;
+          if (seen.has(key))
+            continue;
+          seen.add(key);
+          items.push({ kind: k, url: it.url, source: "dom", ...it.title ? { title: it.title } : {}, ...it.playing !== undefined ? { playing: it.playing } : {}, ...it.current !== undefined ? { current: it.current } : {}, ...it.duration !== undefined ? { size: undefined, duration: it.duration } : {} });
+        }
+      } catch {}
+    }
+    const byUrl = new Map;
+    for (const it of items) {
+      const k = it.url;
+      const prev = byUrl.get(k);
+      if (!prev) {
+        byUrl.set(k, { ...it });
+        continue;
+      }
+      byUrl.set(k, { ...prev, ...it, source: prev.source === it.source ? it.source : prev.source + "+" + it.source, mime: prev.mime ?? it.mime, status: prev.status ?? it.status, resourceType: prev.resourceType ?? it.resourceType });
+    }
+    let out = [...byUrl.values()];
+    if (kinds.length)
+      out = out.filter((x) => kinds.includes(String(x.kind)));
+    const limit = Math.max(1, Math.min(Number(opts2.limit ?? 50) || 50, 300));
+    const total = out.length;
+    out = out.slice(0, limit);
+    s2.toolCalls++;
+    return { items: out, total, url: tab2.page.url(), title: await tab2.page.title().catch(() => "") };
+  };
+  proto.downloadVia = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const url = String(opts2.url ?? "");
+    if (!url)
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "download 需要 url");
+    assertHttpUrl(url);
+    const dir = paths().downloads;
+    ensureDir(dir);
+    const guess = (() => {
+      try {
+        const p = new URL(url).pathname;
+        const n = decodeURIComponent(p.split("/").pop() || "");
+        return n || "download";
+      } catch {
+        return "download";
+      }
+    })();
+    const safe = String(opts2.filename ?? guess).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 120) || "download";
+    const out = opts2.path && /^[\w./\\:-]+$/.test(opts2.path) ? String(opts2.path) : join6(dir, `${Date.now()}-${safe}`);
+    let res;
+    try {
+      res = await tab2.page.evaluate(async (u) => {
+        try {
+          const r = await fetch(u, { credentials: "include" });
+          const buf = new Uint8Array(await r.arrayBuffer());
+          let bin = "";
+          const chunk = 32768;
+          for (let i = 0;i < buf.length; i += chunk)
+            bin += String.fromCharCode.apply(null, buf.subarray(i, i + chunk));
+          return { ok: r.ok, status: r.status, mime: r.headers.get("content-type") || "", len: buf.length, b64: btoa(bin) };
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e).slice(0, 200) };
+        }
+      }, url);
+    } catch (e) {
+      throw new BrowserError(ErrorCodes.INTERNAL, `页面内 fetch 失败：${String(e?.message ?? e).slice(0, 200)}`);
+    }
+    if (!res?.ok)
+      throw new BrowserError(ErrorCodes.INTERNAL, `下载失败（${res?.status ?? "?"}）：${res?.error ?? "fetch 未成功"}`, { status: res?.status });
+    const buf = Buffer.from(String(res.b64 ?? ""), "base64");
+    if (!buf.length)
+      throw new BrowserError(ErrorCodes.INTERNAL, "下载内容为空");
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(out, buf);
+    s2.toolCalls++;
+    tab2.journal.push("download", `via-page ${safe} → ${out} (${buf.length}B)`);
+    return { path: out, bytes: buf.length, status: res.status, mime: res.mime, url };
   };
   proto.events = async function(sessionId2, opts2) {
     const s2 = await this.ensure(sessionId2);
@@ -5892,10 +7496,32 @@ function installSessionExt(SessionManager) {
       screencast: { active: t.screencast.active, seq: t.screencast.seq, ts: t.screencast.frame?.ts, width: t.screencast.frame?.width, height: t.screencast.frame?.height, lastError: t.screencast.lastError }
     }));
     const timeline = this.timeline(sessionId2, 0, 30).items;
+    let diag;
+    try {
+      const jmod = exports_journal;
+      if (active) {
+        const errs = jmod.consoleErrorsSinceNav(active);
+        const fails = jmod.failedRequestsSinceNav(active);
+        const recentConsole = active.journal.consoleEntries.filter((c2) => (c2.level === "error" || c2.level === "exception" || c2.level === "warning") && c2.seq > (active.net.navMark?.consoleSeq ?? 0)).slice(-5).map((c2) => ({ level: c2.level, text: String(c2.text).slice(0, 200), loc: c2.loc, ts: c2.ts }));
+        diag = {
+          consoleErrors: errs.length,
+          consoleWarnings: recentConsole.filter((c2) => c2.level === "warning").length,
+          exceptions: errs.filter((c2) => c2.level === "exception").length,
+          failedRequests: fails.length,
+          inflightRequests: jmod.inflightRequests(active),
+          recentConsole
+        };
+      } else
+        diag = { consoleErrors: 0, consoleWarnings: 0, exceptions: 0, failedRequests: 0, inflightRequests: 0, recentConsole: [] };
+    } catch {
+      diag = { consoleErrors: 0, consoleWarnings: 0, exceptions: 0, failedRequests: 0, inflightRequests: 0, recentConsole: [] };
+    }
     const pendingConfirms = [...s2.pendingConfirms.values()].map((c2) => ({ requestId: c2.requestId, summary: c2.summary, rule: c2.rule, stepIndex: c2.stepIndex, createdAt: c2.createdAt }));
     let status = "idle";
     if (s2.paused)
       status = s2.handoff ? "handoff" : "paused";
+    else if (s2.ask)
+      status = "ask";
     else if (pendingConfirms.length)
       status = "confirm";
     else if (!tabs.length)
@@ -5912,14 +7538,59 @@ function installSessionExt(SessionManager) {
       screencast: active ? { active: active.screencast.active, seq: active.screencast.seq, lastError: active.screencast.lastError, ts: active.screencast.frame?.ts } : { active: false, seq: 0 },
       status,
       handoff: s2.handoff ? { requestId: s2.handoff.requestId, reason: s2.handoff.reason, note: s2.handoff.note, createdAt: s2.handoff.createdAt, deadlineAt: s2.handoff.deadlineAt } : null,
+      ask: s2.ask ? { requestId: s2.ask.requestId, question: s2.ask.question, options: s2.ask.options, multi: s2.ask.multi, allow_text: s2.ask.allow_text, createdAt: s2.ask.createdAt, deadlineAt: s2.ask.deadlineAt } : null,
+      spotlight: active && active.spotlight && Date.now() - active.spotlight.ts < active.spotlight.ttlMs ? active.spotlight : null,
       pendingConfirms,
       policy: s2.policy,
       timeline,
       lastClosedAt: s2.lastClosedAt,
       kernelRestarts: this.kernelRestarts ?? 0,
       lastKernelDrop: this.lastKernelDrop ?? null,
-      restorable: !!this.hasSavedSession(sessionId2)
+      restorable: !!this.hasSavedSession(sessionId2),
+      diag
     };
+  };
+  proto.pickAt = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const x = Number(opts2.x), y = Number(opts2.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y))
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "pickAt 需要数值坐标 x/y（页面视口 CSS 像素）");
+    const vp = tab2.page.viewportSize?.() ?? { width: 0, height: 0 };
+    if (vp.width && vp.height && (x < 0 || y < 0 || x > vp.width || y > vp.height))
+      return { found: false, reason: "坐标超出视口", x, y, viewport: vp };
+    const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+    const world = tab2.snapshot?.isolatedWorlds.get(frameId) ?? (await tab2.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib-pick", grantUniveralAccess: false })).executionContextId;
+    const gen = tab2.snapshot?.gen ?? -1;
+    const src = inspectElementInPage.toString();
+    const res = await tab2.cdp.send("Runtime.evaluate", {
+      contextId: world,
+      expression: `(function(x, y, gen, src){
+        const hit = document.elementFromPoint(x, y);
+        if (!hit) return { found: false };
+        let el = hit; let ref = undefined;
+        // 向上找带当前代际号 expando 的祖先（点到子元素时也能取到按钮/链接的 ref）
+        for (let k = 0; k < 6 && el; k++, el = el.parentElement) { if (el.__aib !== undefined && el.__aibg === gen) { ref = el.__aib; break } }
+        const fn = (0, eval)('(' + src + ')');
+        const info = fn(el || hit);
+        return { found: true, refIdx: ref, info };
+      })(${x}, ${y}, ${gen}, ${JSON.stringify(src)})`,
+      returnByValue: true
+    });
+    const v = res?.result?.value;
+    if (!v?.found)
+      return { found: false, x, y };
+    const info = v.info ?? {};
+    let ref;
+    if (typeof v.refIdx === "number" && tab2.snapshot) {
+      for (const e of tab2.snapshot.refs.values())
+        if (e.idx === v.refIdx && e.ref) {
+          ref = e.ref;
+          break;
+        }
+    }
+    s2.toolCalls++;
+    return { found: true, ref, selector: info.selector, role: info.role, name: info.name, tag: info.tag, text: String(info.context || "").slice(0, 80), rect: info.rect, sid: tab2.snapshot?.sid };
   };
   proto.input = async function(sessionId2, opts2) {
     const s2 = await this.ensure(sessionId2);
@@ -5952,15 +7623,22 @@ function installSessionExt(SessionManager) {
         const keyCode = String(ev.key ?? "");
         const code2 = String(ev.code ?? "");
         const vk = Number(ev.windowsVirtualKeyCode ?? ev.vk ?? 0) || keyToVk(keyCode);
+        const mods = mask(ev.modifiers);
+        const k = keyCode;
+        const nonPrint = k.length === 0 || k === "Enter" || k === "Tab" || k === "Backspace" || k === "Delete" || k === "Escape" || k === "Insert" || k === "Home" || k === "End" || k === "PageUp" || k === "PageDown" || k === "ContextMenu" || k === "Dead" || k === "Process" || k.startsWith("Arrow") || /^F\d{1,2}$/.test(k) || ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(k);
+        const modsNoShift = mods & -9;
+        let text = down && ev.text ? String(ev.text) : undefined;
+        if (!text && down && modsNoShift === 0 && !nonPrint)
+          text = k;
         await tab2.cdp.send("Input.dispatchKeyEvent", {
           type: down ? "keyDown" : "keyUp",
           key: keyCode,
           code: code2,
           windowsVirtualKeyCode: vk,
           nativeVirtualKeyCode: vk,
-          text: down && ev.text ? String(ev.text) : undefined,
-          unmodifiedText: down && ev.text ? String(ev.text) : undefined,
-          modifiers: mask(ev.modifiers),
+          text,
+          unmodifiedText: text,
+          modifiers: mods,
           autoRepeat: !!ev.repeat,
           location: 0,
           isKeypad: false
@@ -6000,6 +7678,194 @@ function installSessionExt(SessionManager) {
     tab2.snapshot = undefined;
     return { ok: true, url: after, title: await tab2.page.title().catch(() => "") };
   };
+  proto.ask = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const question = String(opts2.question ?? "").trim().slice(0, 500);
+    if (!question)
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "browser_ask 需要 question");
+    const options = Array.isArray(opts2.options) ? opts2.options.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 12) : undefined;
+    const multi = !!opts2.multi;
+    const allow_text = opts2.allow_text !== false;
+    if (s2.ask)
+      this.settleAsk(s2, { answered: false, timedOut: true });
+    const requestId = Math.random().toString(36).slice(2, 10);
+    const timeoutMs2 = Math.max(500, Math.min(Number(opts2.timeoutMs ?? 120000) || 120000, 3600000));
+    const deadlineAt = Date.now() + timeoutMs2;
+    const answers = { n: 0 };
+    const result = await new Promise((resolve) => {
+      const a = { requestId, question, options, multi, allow_text, createdAt: Date.now(), deadlineAt, answers: 0, resolve };
+      a.timer = setTimeout(() => {
+        this.settleAsk(s2, { answered: false, timedOut: true });
+      }, timeoutMs2);
+      s2.ask = a;
+      this.pushEvent?.({ event: "session.ask", params: { sessionId: sessionId2, requestId, question, options, multi, allow_text, deadlineAt } });
+    });
+    s2.lastAsk = { question, answer: result, ts: Date.now() };
+    this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: s2.paused } });
+    return result;
+  };
+  proto.answer = function(sessionId2, opts2) {
+    const s2 = this.sessions.get(sessionId2);
+    if (!s2?.ask)
+      return { ok: false, found: false };
+    if (opts2.requestId && opts2.requestId !== s2.ask.requestId)
+      return { ok: false, found: false };
+    const choices = Array.isArray(opts2.choices) ? opts2.choices.map(String) : undefined;
+    const choice = opts2.choice === undefined ? choices ? choices[0] ?? null : null : opts2.choice === null ? null : String(opts2.choice);
+    const text = opts2.text === undefined ? undefined : String(opts2.text).slice(0, 2000);
+    this.settleAsk(s2, { answered: true, choice, ...choices ? { choices } : {}, ...text !== undefined ? { text } : {} });
+    return { ok: true, found: true };
+  };
+  proto.pendingAsk = function(sessionId2) {
+    const s2 = this.sessions.get(sessionId2);
+    const a = s2?.ask;
+    if (!a)
+      return null;
+    return { requestId: a.requestId, question: a.question, options: a.options, multi: a.multi, allow_text: a.allow_text, createdAt: a.createdAt, deadlineAt: a.deadlineAt };
+  };
+  proto.highlight = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const ttlMs = Math.max(500, Math.min(Number(opts2.ttlMs ?? 6000) || 6000, 60000));
+    const boxes = [];
+    const steps = await Promise.resolve().then(() => (init_steps(), {}));
+    const oidOf = async (rt) => {
+      if (rt?.objectId)
+        return rt.objectId;
+      if (rt?.entry)
+        return getObjectId(tab2, rt.entry, rt.worldId).catch(() => {
+          return;
+        });
+      return;
+    };
+    const addFromState = async (getState, meta) => {
+      const r = await getState();
+      if (!r || !(r.w > 0) || !(r.h > 0))
+        return;
+      boxes.push({ ...meta, rect: { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, w: Math.round(r.w * 10) / 10, h: Math.round(r.h * 10) / 10 } });
+    };
+    const scrollIntoViewIfNeeded = async (objectId) => {
+      await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ const r = this.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); }` }).catch(() => {});
+    };
+    const rectOf = async (objectId) => {
+      const rr = await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ const r = this.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } }`, returnByValue: true }).catch(() => null);
+      return rr?.result?.value;
+    };
+    const targets = [];
+    if (Array.isArray(opts2.refs))
+      for (const r of opts2.refs)
+        targets.push({ ref: String(r) });
+    if (opts2.ref)
+      targets.push({ ref: opts2.ref, label: opts2.label });
+    if (opts2.target)
+      targets.push({ target: opts2.target, label: opts2.label });
+    if (opts2.selector)
+      targets.push({ selector: opts2.selector, label: opts2.label });
+    const errors = [];
+    for (const t of targets) {
+      try {
+        if (t.ref) {
+          const rt = await resolveTarget(tab2, { type: "click", ref: t.ref }, { timeoutMs: 600 });
+          if (rt.oopif) {
+            const b = await rt.oopif.handle.boundingBox().catch(() => null);
+            const pt = await oopifPoint(rt.oopif).catch(() => null);
+            if (b && pt)
+              boxes.push({ ref: t.ref, label: t.label, rect: { x: Math.round(pt.x - b.width / 2), y: Math.round(pt.y - b.height / 2), w: Math.round(b.width), h: Math.round(b.height) } });
+          } else {
+            const oid = await oidOf(rt);
+            if (oid) {
+              if (opts2.scroll !== false) {
+                await scrollIntoViewIfNeeded(oid);
+                await sleep2(60);
+              }
+              await addFromState(() => rectOf(oid), { ref: t.ref, label: t.label ?? rt.matched?.name });
+            }
+          }
+        } else if (t.target) {
+          const rt = await resolveTarget(tab2, { type: "click", target: t.target }, { timeoutMs: 800 });
+          if (rt.oopif) {
+            const b = await rt.oopif.handle.boundingBox().catch(() => null);
+            const pt = await oopifPoint(rt.oopif).catch(() => null);
+            if (b && pt)
+              boxes.push({ label: t.label, rect: { x: Math.round(pt.x - b.width / 2), y: Math.round(pt.y - b.height / 2), w: Math.round(b.width), h: Math.round(b.height) } });
+          } else {
+            const oid = await oidOf(rt);
+            if (oid) {
+              if (opts2.scroll !== false) {
+                await scrollIntoViewIfNeeded(oid);
+                await sleep2(60);
+              }
+              await addFromState(() => rectOf(oid), { label: t.label, role: rt.matched?.role, name: rt.matched?.name, ref: rt.matched?.ref });
+            }
+          }
+        } else if (t.selector) {
+          const w = await tab2.page.evaluate((sel) => {
+            let el = null;
+            try {
+              el = document.querySelector(sel);
+            } catch {
+              el = null;
+            }
+            if (!el)
+              return null;
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0)
+              return null;
+            el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+            const r2 = el.getBoundingClientRect();
+            return { x: r2.left, y: r2.top, w: r2.width, h: r2.height };
+          }, t.selector).catch(() => null);
+          if (w)
+            boxes.push({ selector: t.selector, label: t.label, rect: { x: Math.round(w.x * 10) / 10, y: Math.round(w.y * 10) / 10, w: Math.round(w.w * 10) / 10, h: Math.round(w.h * 10) / 10 } });
+          else
+            errors.push(`selector: ${t.selector}`);
+        }
+      } catch (e) {
+        errors.push(`${t.ref ?? (t.target ? "target" : "selector")}: ${String(e?.message ?? e).slice(0, 120)}`);
+      }
+    }
+    const ts = Date.now();
+    const sp = boxes.length ? { boxes, ts, ttlMs } : undefined;
+    tab2.spotlight = sp;
+    if (sp)
+      this.pushEvent?.({ event: "page.spotlight", params: { sessionId: sessionId2, tab: tab2.id, boxes: sp.boxes, ts, ttlMs } });
+    s2.toolCalls++;
+    return { ok: boxes.length > 0, count: boxes.length, boxes: sp?.boxes ?? [], ttlMs, ...errors.length ? { errors } : {} };
+  };
+  async function buildCheckpoint(s2, tab2) {
+    const cp = { ts: Date.now(), url: "", title: "", tab: tab2?.id, tabs: s2.tabs.length, fields: [], humanActions: s2.humanActions ?? 0, recentHuman: [] };
+    try {
+      cp.url = tab2?.page.url() ?? "";
+    } catch {}
+    try {
+      cp.title = tab2?.page?._lastTitle ?? "";
+    } catch {}
+    try {
+      cp.fields = [];
+      if (tab2) {
+        const vals = await tab2.page.evaluate(() => {
+          const arr = [];
+          for (const el of Array.from(document.querySelectorAll("input, textarea, select"))) {
+            if (el.type === "password" || el.type === "hidden")
+              continue;
+            const label = el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || el.id || "";
+            if (!label)
+              continue;
+            const v = el.value;
+            if (v)
+              arr.push({ label: String(label).slice(0, 60), value: String(v).slice(0, 120) });
+          }
+          return arr;
+        });
+        cp.fields = vals;
+      }
+    } catch {}
+    try {
+      const j = tab2?.journal?.entries ?? [];
+      cp.recentHuman = j.filter((e) => e.kind === "human").slice(-5).map((e) => e.text.slice(0, 200));
+    } catch {}
+    return cp;
+  }
   proto.handoff = async function(sessionId2, opts2) {
     const s2 = await this.ensure(sessionId2);
     const reason = String(opts2.reason ?? "需要你接管浏览器").slice(0, 300);
@@ -6007,8 +7873,11 @@ function installSessionExt(SessionManager) {
     if (s2.handoff)
       this.settleHandoff(s2, { resumed: false, timedOut: true });
     const requestId = Math.random().toString(36).slice(2, 10);
-    const timeoutMs = Math.max(500, Math.min(Number(opts2.timeoutMs ?? 300000) || 300000, 3600000));
+    const timeoutMs2 = Math.max(500, Math.min(Number(opts2.timeoutMs ?? 300000) || 300000, 3600000));
     s2.paused = true;
+    try {
+      s2.handoffCheckpoint = await buildCheckpoint(s2, s2.activeTab);
+    } catch {}
     this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: true } });
     const result = await new Promise((resolve) => {
       const h = {
@@ -6016,22 +7885,34 @@ function installSessionExt(SessionManager) {
         reason,
         note,
         createdAt: Date.now(),
-        deadlineAt: Date.now() + timeoutMs,
+        deadlineAt: Date.now() + timeoutMs2,
         resolve
       };
       h.timer = setTimeout(() => {
         this.settleHandoff(s2, { resumed: false, timedOut: true });
-      }, timeoutMs);
+      }, timeoutMs2);
       s2.handoff = h;
       this.pushEvent?.({ event: "session.handoff", params: { sessionId: sessionId2, requestId, reason, note, deadlineAt: h.deadlineAt } });
     });
     s2.paused = false;
+    let checkpoint = s2.handoffCheckpoint;
+    if (result.resumed && checkpoint) {
+      try {
+        const now = await buildCheckpoint(s2, s2.activeTab);
+        checkpoint = { ...checkpoint, after: { url: now.url, title: now.title, fields: now.fields, humanActions: now.humanActions } };
+        checkpoint.urlChanged = !!now.url && now.url !== s2.handoffCheckpoint?.url;
+      } catch {}
+    }
+    s2.handoffCheckpoint = undefined;
     if (result.resumed)
       s2.resumeNote = { note: result.note ?? "", elapsedMs: result.elapsedMs, ts: Date.now() };
     this.pushEvent?.({ event: "session.state", params: { sessionId: sessionId2, paused: false } });
+    const out = { ...result };
     if (result.note)
-      return { ...result, note: result.note };
-    return result;
+      out.note = result.note;
+    if (checkpoint)
+      out.checkpoint = checkpoint;
+    return out;
   };
   proto.consumeResumeNote = function(sessionId2) {
     const s2 = this.sessions.get(sessionId2);
@@ -6043,7 +7924,7 @@ function installSessionExt(SessionManager) {
   function sessionFile(sessionId2) {
     const dir = ensureDir(paths().sessions);
     const safe = sessionId2.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) || "default";
-    return join5(dir, safe + ".json");
+    return join6(dir, safe + ".json");
   }
   proto.saveSession = async function(sessionId2) {
     const s2 = this.sessions.get(sessionId2);
@@ -6180,6 +8061,396 @@ function installSessionExt(SessionManager) {
     out.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
     return { sessions: out, kernelRestarts: this.kernelRestarts ?? 0, active: this.sessions.size };
   };
+  function resolveDomTarget(tab2, sel) {
+    return (async () => {
+      const s2 = tab2.snapshot;
+      if (!s2)
+        return null;
+      if (sel.startsWith("@")) {
+        const entry = s2.refs.get(sel);
+        if (!entry)
+          throw new BrowserError(ErrorCodes.STALE_REF, `快照 ${s2.sid} 中没有 ${sel}；请重新调用 browser_snapshot`);
+        return null;
+      }
+      return null;
+    })();
+  }
+  const DOM_STYLE_KEYS = ["display", "position", "visibility", "opacity", "z-index", "overflow", "pointer-events", "color", "background-color", "font-size", "font-weight", "font-family", "margin", "padding", "border", "flex-direction", "grid-template-columns", "transform", "cursor"];
+  proto.dom = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const op = opts2.op ?? "html";
+    const sel = opts2.selector || opts2.ref || "";
+    if (!sel)
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "需要 ref（@eN）或 selector");
+    let resolved;
+    if (sel.startsWith("@")) {
+      const steps = await Promise.resolve().then(() => (init_steps(), {}));
+      const res = await resolveRef(tab2, sel);
+      if (res.oopif)
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "browser_dom 暂不支持跨域 iframe 内元素（OOPIF 请用 browser_inspect）");
+      const objectId = await getObjectId(tab2, res.entry, res.worldId);
+      resolved = { via: "ref", objectId, entry: res.entry, worldId: res.worldId };
+      const rr = await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ return { tag: this.tagName ? this.tagName.toLowerCase() : '', id: this.id || '', cls: this.className || '' } }`, returnByValue: true });
+      const tag = rr?.result?.value?.tag ?? "";
+      if (op !== "html" && op !== "outline") {
+        const fnSrc = op === "styles" ? STYLES_FN_SRC : RULES_FN_SRC;
+        const out = await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ return (${fnSrc})(this) }`, returnByValue: true });
+        s2.toolCalls++;
+        return { op, ref: sel, ...out?.result?.value ?? { note: "无法读取" } };
+      }
+      if (op === "html") {
+        const out = await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ return (${HTML_FN_SRC})(this) }`, returnByValue: true });
+        s2.toolCalls++;
+        return { op, ref: sel, html: out?.result?.value?.html ?? "", truncated: !!out?.result?.value?.truncated, tag: out?.result?.value?.tag };
+      }
+      const depth = Math.max(0, Math.min(Number(opts2.depth ?? 3) || 3, 8));
+      const out = await tab2.cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration: `function(){ return (${OUTLINE_FN_SRC})(this, ${depth}) }`, returnByValue: true });
+      s2.toolCalls++;
+      return { op, ref: sel, ...out?.result?.value ?? { lines: [] } };
+    }
+    if (op === "html") {
+      const r = await tab2.page.evaluate((arg) => {
+        const el = document.querySelector(arg.sel);
+        if (!el)
+          return null;
+        const f = (0, eval)("(" + arg.fn + ")");
+        return f(el);
+      }, { sel, fn: HTML_FN_SRC }).catch(() => null);
+      if (!r)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到元素：${sel}`);
+      s2.toolCalls++;
+      return { op, selector: sel, ...r };
+    }
+    if (op === "styles" || op === "rules") {
+      const fn = op === "styles" ? STYLES_FN_SRC : RULES_FN_SRC;
+      const r = await tab2.page.evaluate((arg) => {
+        const el = document.querySelector(arg.sel);
+        if (!el)
+          return null;
+        const f = (0, eval)("(" + arg.fn + ")");
+        return f(el);
+      }, { sel, fn }).catch(() => null);
+      if (!r)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到元素：${sel}`);
+      s2.toolCalls++;
+      return { op, selector: sel, ...r };
+    }
+    const depth = Math.max(0, Math.min(Number(opts2.depth ?? 3) || 3, 8));
+    const r = await tab2.page.evaluate((arg) => {
+      const el = document.querySelector(arg.sel);
+      if (!el)
+        return null;
+      const f = (0, eval)("(" + arg.fn + ")");
+      return f(el, arg.depth);
+    }, { sel, fn: OUTLINE_FN_SRC, depth }).catch(() => null);
+    if (!r)
+      throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到元素：${sel}`);
+    s2.toolCalls++;
+    return { op, selector: sel, ...r };
+  };
+  const HTML_FN_SRC = `function (el) {
+  var clone = el.cloneNode(true);
+  var inputs = el.querySelectorAll ? el.querySelectorAll('input') : [];
+  try {
+    var orig = el.querySelectorAll('input');
+    for (var i = 0; i < orig.length; i++) {
+      var o = orig[i], c = clone.querySelectorAll('input')[i];
+      if (!c) continue;
+      if ((o.type || '').toLowerCase() === 'password') { c.setAttribute('value', '••••') } else if (o.value) { c.setAttribute('value', String(o.value).slice(0, 200)) }
+    }
+    if (el.tagName === 'INPUT') { var t = clone; if ((el.type||'').toLowerCase()==='password') t.setAttribute('value','••••'); else if (el.value) t.setAttribute('value', String(el.value).slice(0,200)) }
+  } catch (e) {}
+  var html = clone.outerHTML || '';
+  var truncated = html.length > 2000;
+  if (truncated) html = html.slice(0, 2000) + '…（截断，共 ' + (clone.outerHTML || '').length + ' 字）';
+  return { html: html, truncated: truncated, tag: String(el.tagName || '').toLowerCase() };
+}`;
+  const STYLES_FN_SRC = `function (el) {
+  var cs = getComputedStyle(el);
+  var keys = ${JSON.stringify(DOM_STYLE_KEYS)};
+  var styles = {};
+  for (var i = 0; i < keys.length; i++) styles[keys[i]] = cs.getPropertyValue(keys[i]);
+  var r = el.getBoundingClientRect();
+  var box = { x: Math.round(r.left*10)/10, y: Math.round(r.top*10)/10, w: Math.round(r.width*10)/10, h: Math.round(r.height*10)/10 };
+  var extra = {};
+  ['padding-top','padding-right','padding-bottom','padding-left','margin-top','margin-right','margin-bottom','margin-left','border-top-width','border-right-width','border-bottom-width','border-left-width'].forEach(function(k){ extra[k] = cs.getPropertyValue(k) });
+  return { styles: styles, box: box, boxModel: extra, visible: !(cs.display==='none'||cs.visibility==='hidden'||r.width<=0||r.height<=0) };
+}`;
+  const RULES_FN_SRC = `function (el) {
+  var out = []; var sheets = 0; var unreadable = 0;
+  try { sheets = document.styleSheets.length } catch (e) {}
+  for (var i = 0; i < document.styleSheets.length; i++) {
+    var rules; try { rules = document.styleSheets[i].cssRules } catch (e) { unreadable++; continue }
+    if (!rules) continue;
+    (function walk(rs, href) {
+      for (var j = 0; j < rs.length; j++) {
+        var rule = rs[j];
+        if (!rule.selectorText) { if (rule.cssRules) walk(rule.cssRules, href); continue }
+        var matched = false; try { matched = el.matches(rule.selectorText) } catch (e) { matched = false }
+        if (matched) out.push({ selector: rule.selectorText.slice(0, 160), style: String(rule.style && rule.style.cssText || '').slice(0, 400), sheet: href || ('#' + i) });
+      }
+    })(rules, document.styleSheets[i].href);
+    if (out.length > 40) break;
+  }
+  return { matchCount: out.length, rules: out.slice(0, 40), sheets: sheets, unreadableSheets: unreadable };
+}`;
+  const OUTLINE_FN_SRC = `function (el, depth) {
+  var lines = [];
+  function tagOf(n) {
+    var t = String(n.tagName || '').toLowerCase();
+    var id = n.id ? '#' + n.id : '';
+    var cls = '';
+    try { var c = String(n.getAttribute && n.getAttribute('class') || '').trim().split(/\\s+/).filter(function(x){return x && x.length < 40}).slice(0, 2).join('.'); if (c) cls = '.' + c } catch (e) {}
+    var extra = '';
+    try { if (n.getAttribute && n.getAttribute('role')) extra += '[role=' + n.getAttribute('role') + ']' } catch (e) {}
+    return t + id + cls + extra;
+  }
+  function walk(n, d) {
+    if (lines.length >= 200) return;
+    var pad = new Array(d + 1).join('  ');
+    var txt = '';
+    try { if (n.childElementCount === 0) txt = ' — ' + String(n.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 60) } catch (e) {}
+    var r = null; try { r = n.getBoundingClientRect(); } catch (e) {}
+    var vis = r ? (r.width > 0 && r.height > 0) : false;
+    lines.push(pad + tagOf(n) + (vis ? '' : ' [hidden]') + txt);
+    if (d >= depth) return;
+    for (var i = 0; i < n.children.length; i++) walk(n.children[i], d + 1);
+  }
+  walk(el, 0);
+  return { lines: lines, total: lines.length };
+}`;
+  proto.storage = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const op = opts2.op ?? "cookies";
+    const clip = (v, n = 200) => {
+      const t = String(v ?? "");
+      return t.length > n ? t.slice(0, n) + "…" : t;
+    };
+    if (op === "cookies") {
+      const all = await s2.context.cookies(opts2.url ? [opts2.url] : opts2.domain ? ["http://" + opts2.domain, "https://" + opts2.domain] : undefined).catch(() => []);
+      const items = all.slice(0, 100).map((c2) => ({ name: String(c2.name).slice(0, 80), domain: String(c2.domain), path: c2.path || "/", httpOnly: !!c2.httpOnly, secure: !!c2.secure, sameSite: c2.sameSite || "", expires: c2.expires, value: clip(c2.value, 200) }));
+      s2.toolCalls++;
+      return { op, count: all.length, items };
+    }
+    if (op === "local" || op === "session") {
+      const items = await tab2.page.evaluate((k) => {
+        try {
+          const st = k === "session" ? window.sessionStorage : window.localStorage;
+          const out = [];
+          for (let i = 0;i < st.length; i++) {
+            const key = st.key(i);
+            if (key === null)
+              continue;
+            out.push({ key: key.slice(0, 100), value: String(st.getItem(key) ?? "").slice(0, 200) });
+          }
+          return out;
+        } catch (e) {
+          return [];
+        }
+      }, op).catch(() => []);
+      s2.toolCalls++;
+      return { op, origin: (() => {
+        try {
+          return new URL(tab2.page.url()).origin;
+        } catch {
+          return "";
+        }
+      })(), count: items.length, items };
+    }
+    if (!opts2.approved) {
+      const hit = { type: "storage", summary: `修改页面存储：${op}${opts2.key ? " " + opts2.key : ""}${opts2.value !== undefined ? " = " + clip(opts2.value, 60) : ""}`, rule: "storage-write" };
+      const r = await this.requestConfirm(s2, hit, 0, { type: "storage", ...opts2 });
+      if (!r.approved) {
+        tab2.journal.push("action", `confirm denied: storage ${op}`);
+        return { status: "needs_confirmation", confirm: r.confirm ?? { requestId: "", stepIndex: 0, type: "storage", summary: hit.summary, rule: hit.rule, remembered: r.auto } };
+      }
+      tab2.journal.push("action", `confirm approved: storage ${op}`);
+    }
+    const kind = opts2.kind ?? "local";
+    if (!opts2.key && op !== "clear")
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "需要 key");
+    const done = await tab2.page.evaluate((arg) => {
+      try {
+        const st = arg.kind === "session" ? window.sessionStorage : window.localStorage;
+        if (arg.op === "set") {
+          st.setItem(arg.key, arg.value);
+          return { ok: true, key: arg.key, value: String(st.getItem(arg.key) ?? "").slice(0, 200) };
+        }
+        if (arg.op === "delete") {
+          st.removeItem(arg.key);
+          return { ok: true, deleted: arg.key };
+        }
+        if (arg.op === "clear") {
+          st.clear();
+          return { ok: true, cleared: arg.kind };
+        }
+        return { ok: false };
+      } catch (e) {
+        return { ok: false, error: String(e && e.message || e) };
+      }
+    }, { op, kind, key: String(opts2.key ?? ""), value: String(opts2.value ?? "") }).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+    s2.toolCalls++;
+    return { op, kind, ...done };
+  };
+  proto.perf = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const op = opts2.op ?? "metrics";
+    if (op === "metrics") {
+      try {
+        if (!tab2.perfEnabled) {
+          await tab2.cdp.send("Performance.enable", { timeDomain: "timeTicks" });
+          tab2.perfEnabled = true;
+        }
+      } catch {}
+      const r = await tab2.cdp.send("Performance.getMetrics").catch((e) => {
+        throw new BrowserError(ErrorCodes.INTERNAL, `Performance.getMetrics 失败：${String(e?.message ?? e).slice(0, 160)}`);
+      });
+      const m = {};
+      for (const x of r?.metrics ?? [])
+        if (typeof x.value === "number")
+          m[String(x.name)] = Math.round(x.value * 100) / 100;
+      const pick = {};
+      for (const k of ["Nodes", "Documents", "JSHeapUsedSize", "JSHeapTotalSize", "LayoutCount", "RecalcStyleCount", "LayoutDuration", "RecalcStyleDuration", "ScriptDuration", "TaskDuration", "Timestamp"])
+        if (k in m)
+          pick[k] = m[k];
+      s2.toolCalls++;
+      return { op, metrics: pick };
+    }
+    if (op === "navigation") {
+      const r = await tab2.page.evaluate(() => {
+        const n = performance.getEntriesByType("navigation")[0] || {};
+        const fcp = performance.getEntriesByName("first-contentful-paint")[0];
+        const out = {};
+        for (const k of ["startTime", "domContentLoadedEventEnd", "loadEventEnd", "responseEnd", "requestStart", "domInteractive", "duration", "transferSize"])
+          if (typeof n[k] === "number")
+            out[k] = Math.round(n[k]);
+        if (fcp)
+          out.firstContentfulPaint = Math.round(fcp.startTime);
+        return out;
+      }).catch(() => ({}));
+      s2.toolCalls++;
+      return { op, timing: r };
+    }
+    const top = Math.max(1, Math.min(Number(opts2.top ?? 10) || 10, 50));
+    const r = await tab2.page.evaluate((n) => {
+      const list = performance.getEntriesByType("resource");
+      const items = list.map((e) => ({ name: String(e.name || "").slice(0, 160), type: String(e.initiatorType || ""), duration: Math.round(e.duration || 0), transferSize: e.transferSize || 0 })).sort((a, b) => b.duration - a.duration || b.transferSize - a.transferSize).slice(0, n);
+      return { total: list.length, items };
+    }, top).catch(() => ({ total: 0, items: [] }));
+    s2.toolCalls++;
+    return { op, ...r };
+  };
+  proto.assert = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const r = await runChecks(tab2, { ref: opts2.ref, selector: opts2.selector, target: opts2.target, url: opts2.url, text: opts2.text, value: opts2.value, visible: opts2.visible, checked: opts2.checked, count: opts2.count, no_console_errors: opts2.no_console_errors, no_failed_requests: opts2.no_failed_requests });
+    s2.toolCalls++;
+    if (r.ok || opts2.include_report === false)
+      return r;
+    let report;
+    try {
+      report = await buildEvidence(tab2, { checks: r.checks, message: r.message, sessionId: sessionId2, sid: tab2.snapshot?.sid, title: tab2.page._lastTitle ?? "" });
+    } catch {}
+    return { ...r, ...report ? { report } : {} };
+  };
+  proto.env = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const any = ["viewport", "user_agent", "locale", "timezone", "color_scheme", "offline", "throttle", "http_auth", "clear_http_auth"].some((k) => opts2[k] !== undefined);
+    if (any) {
+      try {
+        if (opts2.viewport) {
+          const w = Math.max(100, Math.min(5000, Math.round(Number(opts2.viewport.width) || 0)));
+          const h = Math.max(100, Math.min(5000, Math.round(Number(opts2.viewport.height) || 0)));
+          if (w >= 100 && h >= 100) {
+            await tab2.page.setViewportSize({ width: w, height: h });
+            s2.envViewport = { width: w, height: h };
+          }
+        }
+        if (opts2.user_agent !== undefined) {
+          const ua = String(opts2.user_agent);
+          if (ua)
+            await tab2.cdp.send("Emulation.setUserAgentOverride", { userAgent: ua });
+          else
+            await tab2.cdp.send("Emulation.setUserAgentOverride", { userAgent: "" }).catch(() => {});
+          s2.envUserAgent = ua || undefined;
+        }
+        if (opts2.locale !== undefined) {
+          try {
+            await tab2.cdp.send("Emulation.setLocaleOverride", { locale: String(opts2.locale) });
+          } catch (e) {
+            throw new BrowserError(ErrorCodes.INTERNAL, `setLocaleOverride 失败：${String(e?.message ?? e).slice(0, 120)}`);
+          }
+          s2.envLocale = String(opts2.locale);
+        }
+        if (opts2.timezone !== undefined) {
+          try {
+            await tab2.cdp.send("Emulation.setTimezoneOverride", { timezoneId: String(opts2.timezone) });
+          } catch (e) {
+            throw new BrowserError(ErrorCodes.INTERNAL, `setTimezoneOverride 失败：${String(e?.message ?? e).slice(0, 120)}`);
+          }
+          s2.envTimezone = String(opts2.timezone);
+        }
+        if (opts2.color_scheme !== undefined) {
+          const cs = opts2.color_scheme === "light" || opts2.color_scheme === "dark" ? opts2.color_scheme : null;
+          await tab2.page.emulateMedia({ colorScheme: cs }).catch(() => {});
+        }
+        if (opts2.offline !== undefined) {
+          const off = !!opts2.offline;
+          await tab2.cdp.send("Network.emulateNetworkConditions", { offline: off, latency: 0, downloadThroughput: off ? 0 : -1, uploadThroughput: off ? 0 : -1 });
+          s2.envOffline = off;
+        }
+        if (opts2.throttle !== undefined) {
+          const t = opts2.throttle ?? {};
+          const dl = Math.max(0, Number(t.downloadKbps ?? 0)) * 1024 / 8;
+          const ul = Math.max(0, Number(t.uploadKbps ?? 0)) * 1024 / 8;
+          const lat = Math.max(0, Number(t.latencyMs ?? 0));
+          await tab2.cdp.send("Network.emulateNetworkConditions", { offline: false, latency: lat, downloadThroughput: dl > 0 ? dl : -1, uploadThroughput: ul > 0 ? ul : -1 });
+          s2.envThrottle = { downloadKbps: t.downloadKbps, uploadKbps: t.uploadKbps, latencyMs: lat };
+        }
+        if (opts2.http_auth) {
+          try {
+            await s2.context.setHTTPCredentials({ username: String(opts2.http_auth.username), password: String(opts2.http_auth.password) });
+          } catch (e) {
+            throw new BrowserError(ErrorCodes.INTERNAL, `setHTTPCredentials 失败：${String(e?.message ?? e).slice(0, 120)}`);
+          }
+          s2.envHttpAuth = true;
+        }
+        if (opts2.clear_http_auth) {
+          try {
+            await s2.context.setHTTPCredentials(null);
+          } catch {}
+          s2.envHttpAuth = false;
+        }
+      } catch (e) {
+        if (e instanceof BrowserError)
+          throw e;
+        throw new BrowserError(ErrorCodes.INTERNAL, `browser_env 设置失败：${String(e?.message ?? e).slice(0, 160)}`);
+      }
+      s2.toolCalls++;
+    }
+    const vp = tab2.page.viewportSize?.() ?? null;
+    let ua = "";
+    try {
+      ua = await tab2.page.evaluate(() => navigator.userAgent);
+    } catch {}
+    let colorScheme = "";
+    try {
+      colorScheme = await tab2.page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    } catch {}
+    let tz = "";
+    try {
+      tz = await tab2.page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    } catch {}
+    let locale = "";
+    try {
+      locale = await tab2.page.evaluate(() => navigator.language);
+    } catch {}
+    return { viewport: vp, userAgent: ua.slice(0, 300), locale, timezone: tz, colorScheme, offline: !!s2.envOffline, throttle: s2.envThrottle ?? null, httpAuth: !!s2.envHttpAuth };
+  };
   proto.inspect = async function(sessionId2, opts2) {
     const s2 = await this.ensure(sessionId2);
     const tab2 = this.tab(s2, opts2.tab);
@@ -6227,6 +8498,215 @@ function installSessionExt(SessionManager) {
       throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到元素：${sel}`);
     s2.toolCalls++;
     return { selector: sel, ...r };
+  };
+  proto.forms = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const op = opts2.op ?? "list";
+    const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+    const world = tab2.snapshot?.isolatedWorlds.get(frameId) ?? (await tab2.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib-forms", grantUniveralAccess: false })).executionContextId;
+    const evalIn = async (expr, returnByValue = true) => {
+      const r = await tab2.cdp.send("Runtime.evaluate", { contextId: world, expression: expr, returnByValue, awaitPromise: true });
+      if (r?.exceptionDetails)
+        throw new BrowserError(ErrorCodes.INTERNAL, `表单脚本出错：${String(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? "").slice(0, 300)}`);
+      return r?.result;
+    };
+    const info = (await evalIn(`(${FORMS_FN})(${JSON.stringify(op === "fill" ? "list" : op)})`))?.value ?? { forms: [], signals: {}, hints: [] };
+    const attachRefs = (fields) => {
+      if (!tab2.snapshot)
+        return;
+      const refs = [...tab2.snapshot.refs.values()];
+      const used = new Set;
+      const nrm = (s2) => String(s2 ?? "").replace(/\s+/g, " ").trim().toLowerCase().replace(/[:：]\s*$/, "");
+      const roleOfField = (f) => f.tag === "select" ? f.multiple ? "listbox" : "combobox" : f.tag === "textarea" ? "textbox" : f.type === "checkbox" ? "checkbox" : f.type === "radio" ? "radio" : f.type === "submit" || f.type === "button" ? "button" : "textbox";
+      for (const f of fields) {
+        const role = roleOfField(f);
+        const cands = refs.filter((e) => e.role === role && !used.has(e.ref));
+        const keys = [f.label, f.placeholder, f.name, f.id].filter(Boolean).map(nrm).filter(Boolean);
+        let hit;
+        for (const k of keys) {
+          const m = cands.filter((e) => {
+            const n = nrm(e.name);
+            return n && (n === k || n.startsWith(k));
+          });
+          if (m.length === 1) {
+            hit = m[0].ref;
+            break;
+          }
+        }
+        if (!hit)
+          for (const k of keys) {
+            const m = cands.filter((e) => nrm(e.name).includes(k));
+            if (m.length === 1) {
+              hit = m[0].ref;
+              break;
+            }
+          }
+        if (hit) {
+          f.ref = hit;
+          used.add(hit);
+        }
+      }
+    };
+    for (const f of info.forms ?? [])
+      attachRefs(f.fields ?? []);
+    if (op === "list" || op === "validate") {
+      s2.toolCalls++;
+      return { op, ...info };
+    }
+    const valuesIn = opts2.values ?? {};
+    const entries = Array.isArray(valuesIn) ? valuesIn.map((x) => ({ key: String(x.label ?? x.name ?? x.ref ?? ""), value: x.value })) : Object.entries(valuesIn).map(([k, v]) => ({ key: String(k), value: v }));
+    if (!entries.length)
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, "browser_forms fill 需要 values（{label: value} 或 [{label|name|ref, value}]）");
+    const ptrs = (await evalIn(`(${FORM_POINTERS_FN})()`))?.value ?? [];
+    const normL = (x) => String(x ?? "").replace(/\s+/g, " ").trim().toLowerCase().replace(/[:：]$/, "");
+    const filled = [];
+    const steps = await Promise.resolve().then(() => (init_steps(), {}));
+    for (const e of entries) {
+      const k = normL(e.key);
+      const kBase = k.replace(/\s*[*＊]$/, "").trim();
+      const labelHit = (p) => {
+        const L = normL(p.label);
+        return L && (L === k || L === kBase);
+      };
+      let idx = ptrs.findIndex(labelHit);
+      if (idx < 0)
+        idx = ptrs.findIndex((p) => normL(p.name) === k || normL(p.id) === k);
+      if (idx < 0)
+        idx = ptrs.findIndex((p) => {
+          const L = normL(p.label);
+          return L && k && (L.includes(k) || k.includes(L));
+        });
+      if (idx < 0)
+        idx = ptrs.findIndex((p) => {
+          const L = normL(p.label).replace(/\s*[*＊].*$/, "");
+          return L && kBase && (L === kBase || L.includes(kBase));
+        });
+      if (idx < 0) {
+        filled.push({ key: e.key, ok: false, reason: "找不到字段" });
+        continue;
+      }
+      const p = ptrs[idx];
+      const objRes = await evalIn(`window.__aibf[${idx}]`, false);
+      const objectId = objRes?.objectId;
+      if (!objectId) {
+        filled.push({ label: p.label, name: p.name, key: e.key, ok: false, reason: "无法取得字段句柄" });
+        continue;
+      }
+      try {
+        if (p.type === "checkbox" || p.type === "radio") {
+          await checkObjectByHandle(tab2, objectId, !!e.value);
+        } else if (p.type === "select") {
+          await selectObjectByHandle(tab2, objectId, String(e.value ?? ""));
+        } else {
+          await fillObjectByHandle(tab2, objectId, String(e.value ?? ""), "fill");
+        }
+        filled.push({ label: p.label || undefined, name: p.name || undefined, key: e.key, ok: true });
+      } catch (err) {
+        filled.push({ label: p.label || undefined, name: p.name || undefined, key: e.key, ok: false, reason: String(err?.message ?? err).slice(0, 200) });
+      }
+    }
+    s2.toolCalls++;
+    return { op, ok: filled.every((x) => x.ok), filled, url: tab2.page.url() };
+  };
+  proto.extract = async function(sessionId2, opts2) {
+    const s2 = await this.ensure(sessionId2);
+    const tab2 = this.tab(s2, opts2.tab);
+    const op = opts2.op ?? "meta";
+    const frameId = (await tab2.cdp.send("Page.getFrameTree")).frameTree.frame.id;
+    const world = tab2.snapshot?.isolatedWorlds.get(frameId) ?? (await tab2.cdp.send("Page.createIsolatedWorld", { frameId, worldName: "dsh-aib-extract", grantUniveralAccess: false })).executionContextId;
+    const evalIn = async (expr) => {
+      const r = await tab2.cdp.send("Runtime.evaluate", { contextId: world, expression: expr, returnByValue: true, awaitPromise: true });
+      if (r?.exceptionDetails)
+        throw new BrowserError(ErrorCodes.INTERNAL, `抽取脚本出错：${String(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? "").slice(0, 300)}`);
+      return r?.result?.value;
+    };
+    const clip = (v, n = 16384) => {
+      const j = JSON.stringify(v);
+      if (j.length <= n)
+        return v;
+      return { truncated: true, preview: j.slice(0, n) };
+    };
+    let data;
+    if (op === "jsonld")
+      data = await evalIn(`(${EXTRACT_JSONLD_FN})()`);
+    else if (op === "meta")
+      data = await evalIn(`(${EXTRACT_META_FN})()`);
+    else if (op === "feeds")
+      data = await evalIn(`(${EXTRACT_FEEDS_FN})()`);
+    else if (op === "tables") {
+      const t = await evalIn(`(${EXTRACT_TABLES_FN})()`);
+      data = (t ?? []).map((x, i) => ({ index: i, caption: x.caption || "", headers: x.rows?.[0] ?? [], rows: Math.max(0, (x.rows?.length ?? 0) - 1), cols: x.rows?.[0]?.length ?? 0 }));
+    } else if (op === "table") {
+      const within = opts2.within ? String(opts2.within).replace(/^@.*$/, "__NAV__") : "";
+      if (opts2.within && String(opts2.within).startsWith("@"))
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "table 的 within 暂只支持 CSS 选择器");
+      const t = await evalIn(`(() => { const t = (${EXTRACT_TABLES_FN})(); ${within ? `const root = document.querySelector(${JSON.stringify(within)}); if (!root) return null;` : ""} return t[${Number(opts2.index ?? 0)}] ?? null })()`);
+      if (within && t === null)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到 within 选择器：${opts2.within}`);
+      if (!t)
+        throw new BrowserError(ErrorCodes.NOT_FOUND, `没有第 ${Number(opts2.index ?? 0)} 个表格（共 ${(await evalIn(`(${EXTRACT_TABLES_FN})()`) ?? []).length} 个）`);
+      data = { headers: t.rows?.[0] ?? [], rows: (t.rows ?? []).slice(1), caption: t.caption || "" };
+    } else if (op === "fields") {
+      if (!opts2.fields || typeof opts2.fields !== "object")
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "fields 抽取需要 fields：{name: {selector, attr?, regex?, all?}}");
+      if (opts2.within && String(opts2.within).startsWith("@"))
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "fields 的 within 暂只支持 CSS 选择器");
+      const r = await evalIn(`(${EXTRACT_FIELDS_FN})(${JSON.stringify({ fields: opts2.fields, within: opts2.within ? String(opts2.within) : "" })})`);
+      if (!r?.ok)
+        throw new BrowserError(r?.reason?.startsWith("bad selector") ? ErrorCodes.BAD_PARAMS : ErrorCodes.NOT_FOUND, `fields 抽取失败：${r?.reason ?? "未知"}${r?.field ? `（字段 ${r.field}）` : ""}`);
+      data = { rows: r.rows, counts: r.counts };
+    } else
+      throw new BrowserError(ErrorCodes.BAD_PARAMS, `未知 op：${op}`);
+    const out = { op, url: tab2.page.url(), data: clip(data) };
+    if (opts2.save) {
+      let rows, headers;
+      if (op === "table") {
+        headers = data.headers;
+        rows = [data.headers, ...data.rows];
+      } else if (op === "fields") {
+        rows = data.rows;
+        const ks = new Set;
+        for (const r of rows ?? [])
+          for (const k of Object.keys(r ?? {}))
+            ks.add(k);
+        headers = [...ks];
+      } else if (op === "tables") {
+        rows = data;
+        headers = ["index", "caption", "headers", "rows", "cols"];
+      }
+      const csv = (opts2.format ?? (op === "table" || op === "fields" || op === "tables" ? "json" : "json")) === "csv";
+      const ext = csv ? "csv" : "json";
+      let fname;
+      if (typeof opts2.save === "string" && opts2.save.trim()) {
+        fname = opts2.save.trim().replace(/[^\w.\-]+/g, "_").replace(/^\.+/, "").slice(0, 80) || op;
+        if (!/\.(json|csv)$/i.test(fname))
+          fname += "." + ext;
+      } else
+        fname = `${op}-${Date.now()}.${ext}`;
+      const dir = ensureDir(paths().exports);
+      if (fname.includes(".."))
+        fname = fname.replace(/\.\.+/g, ".");
+      const outPath = join6(dir, fname);
+      let content = "";
+      if (csv && rows) {
+        const esc = (v) => {
+          const s2 = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+          return /[",\n]/.test(s2) ? '"' + s2.replace(/"/g, '""') + '"' : s2;
+        };
+        const head = headers && headers.length ? headers : [...new Set(rows.flatMap((r) => Object.keys(r ?? {})))];
+        content = (head.length ? [head, ...rows.map((r) => Array.isArray(r) ? r : head.map((h) => r?.[h]))] : rows).map((r) => (Array.isArray(r) ? r : [r]).map(esc).join(",")).join(`
+`);
+      } else
+        content = JSON.stringify(data, null, 1);
+      if (Buffer.byteLength(content, "utf8") > 2097152)
+        throw new BrowserError(ErrorCodes.BAD_PARAMS, "导出内容超过 2MB 上限；先用 index / within / fields 限定范围");
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(outPath, content, "utf8");
+      out.saved = { path: outPath, bytes: Buffer.byteLength(content, "utf8"), format: csv ? "csv" : "json" };
+    }
+    s2.toolCalls++;
+    return out;
   };
 }
 function summarizeHumanInput(events) {
@@ -6386,7 +8866,7 @@ function inspectElementInPage(el) {
 }
 
 // packages/daemon/src/session.ts
-class SessionManager2 {
+class SessionManager {
   sessions = new Map;
   kernel;
   pushEvent;
@@ -6410,6 +8890,7 @@ class SessionManager2 {
           s2.pendingConfirms.delete(rid);
         }
         this.settleHandoff(s2, { resumed: false });
+        this.settleAsk(s2, { answered: false, timedOut: true });
         for (const t of s2.tabs) {
           try {
             t.screencastCtl.release();
@@ -6476,6 +8957,7 @@ class SessionManager2 {
       s2.pendingConfirms.delete(id);
     }
     this.settleHandoff(s2, { resumed: false });
+    this.settleAsk(s2, { answered: false });
     for (const t of s2.tabs) {
       try {
         t.screencastCtl.release();
@@ -6497,6 +8979,18 @@ class SessionManager2 {
     const elapsedMs = Date.now() - h.createdAt;
     try {
       h.resolve({ resumed: r.resumed, note: r.note, elapsedMs, timedOut: r.timedOut });
+    } catch {}
+  }
+  settleAsk(s2, r) {
+    const a = s2.ask;
+    if (!a)
+      return;
+    s2.ask = undefined;
+    if (a.timer)
+      clearTimeout(a.timer);
+    const elapsedMs = Date.now() - a.createdAt;
+    try {
+      a.resolve({ ...r, elapsedMs });
     } catch {}
   }
   titleOf(t) {
@@ -6532,6 +9026,17 @@ class SessionManager2 {
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("DOM.enable");
+    try {
+      await cdp.send("Emulation.setLocaleOverride", { locale: s2.envLocale ?? "zh-CN" });
+    } catch {}
+    try {
+      await cdp.send("Emulation.setTimezoneOverride", { timezoneId: s2.envTimezone ?? "Asia/Shanghai" });
+    } catch {}
+    if (s2.envUserAgent) {
+      try {
+        await cdp.send("Emulation.setUserAgentOverride", { userAgent: s2.envUserAgent });
+      } catch {}
+    }
     const id = `t${++s2.tabCounter}`;
     const sc = createScreencast();
     const tab2 = {
@@ -6597,7 +9102,7 @@ class SessionManager2 {
           const base = paths().downloads;
           ensureDir(base);
           const safe = String(d.suggestedFilename() || "download").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 120);
-          const out = join6(base, `${Date.now()}-${rec.id}-${safe}`);
+          const out = join7(base, `${Date.now()}-${rec.id}-${safe}`);
           let p;
           let failure;
           try {
@@ -6635,16 +9140,23 @@ class SessionManager2 {
     return tab2;
   }
   active(s2) {
-    if (!s2.activeTab)
-      throw new BrowserError(ErrorCodes.NOT_FOUND, "该会话还没有打开的标签页；先调用 browser_open");
+    if (!s2.activeTab) {
+      const everHad = s2.tabCounter > 0 || !!s2.lastTabClosedAt;
+      throw new BrowserError(everHad ? ErrorCodes.TAB_CLOSED : ErrorCodes.NOT_FOUND, everHad ? '标签页已关闭（会话里已没有打开的标签页）；需要时重新 browser_open 或 browser_tabs({op:"new"}) 后再操作' : "该会话还没有打开的标签页；先调用 browser_open");
+    }
     return s2.activeTab;
   }
   tab(s2, id) {
     if (!id)
       return this.active(s2);
     const t = s2.tabs.find((x) => x.id === id);
-    if (!t)
+    if (!t) {
+      const closed = s2.closedTabs?.get(id);
+      if (closed) {
+        throw new BrowserError(ErrorCodes.TAB_CLOSED, `标签页 ${id} 已关闭（${closed.url || "about:blank"}）；请重新 browser_open 或用 browser_tabs({op:"list"}) 看当前标签`, { tab: id, url: closed.url, closedAt: closed.closedAt });
+      }
       throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到标签页 ${id}`);
+    }
     return t;
   }
   async open(p) {
@@ -6686,8 +9198,8 @@ class SessionManager2 {
       folded: snap.folded
     };
   }
-  async observe(s2, tab2, detail = "outline", within, budget, cursor) {
-    const { snap, elements } = await takeSnapshotWithElements({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, detail, within, budget, previous: tab2.snapshot, cursor });
+  async observe(s2, tab2, detail = "outline", within, budget, cursor, delta = false) {
+    const { snap, elements } = await takeSnapshotWithElements({ page: tab2.page, cdp: tab2.cdp, tab: tab2.id, detail, within, budget, previous: tab2.snapshot, cursor, delta });
     if (!cursor) {
       tab2.snapshot = snap;
       tab2.lastElements = elements;
@@ -6703,13 +9215,13 @@ class SessionManager2 {
     const s2 = await this.ensure(sessionId2);
     const tab2 = this.tab(s2, opts2.tab);
     s2.toolCalls++;
-    const snap = await this.observe(s2, tab2, opts2.detail ?? "outline", opts2.within, opts2.budget, opts2.cursor);
+    const snap = await this.observe(s2, tab2, opts2.detail ?? "outline", opts2.within, opts2.budget, opts2.cursor, !!opts2.delta);
     if (opts2.cursor) {
       return { ...snap, sid: tab2.snapshot?.sid ?? snap.sid };
     }
     return snap;
   }
-  async settle(tab2, mode = "dom", quietMs = 300, timeoutMs = 5000) {
+  async settle(tab2, mode = "dom", quietMs = 300, timeoutMs2 = 5000) {
     if (mode === "none")
       return;
     try {
@@ -6720,13 +9232,13 @@ class SessionManager2 {
           obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
           while (performance.now() - last < quiet && performance.now() - t0 < max) { await new Promise(r => setTimeout(r, 50)); }
           obs.disconnect();
-        })(${quietMs}, ${timeoutMs})`);
+        })(${quietMs}, ${timeoutMs2})`);
     } catch {}
     if (mode === "network")
-      await this.waitNetworkIdle(tab2, quietMs + 200, timeoutMs);
+      await this.waitNetworkIdle(tab2, quietMs + 200, timeoutMs2);
   }
-  async waitNetworkIdle(tab2, quietMs = 500, timeoutMs = 5000) {
-    const deadline2 = Date.now() + timeoutMs;
+  async waitNetworkIdle(tab2, quietMs = 500, timeoutMs2 = 5000) {
+    const deadline2 = Date.now() + timeoutMs2;
     while (Date.now() < deadline2) {
       const last = tab2.net.lastActivityAt ?? 0;
       const inflight = tab2.net.order.filter((r) => !r.finished && !r.failed && Date.now() - r.ts < 30000).length;
@@ -6738,6 +9250,26 @@ class SessionManager2 {
   }
   async confirmHints(tab2, step) {
     const ref = step.ref;
+    const loc = step.target;
+    if (!ref && loc && typeof loc === "object") {
+      try {
+        const steps = await Promise.resolve().then(() => (init_steps(), {}));
+        const t = await resolveLocator(tab2, loc, 800);
+        if (t.kind === "oopif") {
+          const h = await t.oopif.handle.evaluate((el) => {
+            const a = el.closest ? el.closest("a") : null;
+            const f = el.closest ? el.closest("form") : null;
+            return { name: String(el.innerText || el.getAttribute("aria-label") || el.getAttribute("value") || "").trim().slice(0, 80), href: a ? a.href || "" : "", download: !!(a && a.hasAttribute("download")) || !!el.hasAttribute("download"), inPasswordForm: !!(f && f.querySelector("input[type=password]")) };
+          }).catch(() => {
+            return;
+          });
+          return h ?? { name: t.matched?.name };
+        }
+        return await describeTargetForConfirm(tab2, t);
+      } catch {
+        return;
+      }
+    }
     if (!ref) {
       if (step.type === "press" && step.key === "Enter" && tab2.snapshot) {
         try {
@@ -6771,7 +9303,7 @@ class SessionManager2 {
       });
       const id = objectId?.result?.objectId;
       if (!id)
-        return { name: entry.name };
+        return;
       const r = await tab2.cdp.send("Runtime.callFunctionOn", {
         objectId: id,
         functionDeclaration: `function(){
@@ -6824,19 +9356,61 @@ class SessionManager2 {
           }
         }
       }
+      const stepTimeout = Number(step.timeout_ms ?? params.timeoutMs ?? 15000) || 15000;
       try {
-        const r = await performStep({ tab: tab2, session: s2, step, timeoutMs: params.timeoutMs ?? 15000 });
+        const r = await performStep({ tab: tab2, session: s2, step, timeoutMs: stepTimeout });
         const res = { index: i, type: step.type, ok: true, durationMs: Date.now() - t02, ...r };
+        const wf2 = step.wait_for;
+        if (wf2 && typeof wf2 === "object") {
+          const w = await this.waitAfterStep(tab2, wf2, stepTimeout);
+          if (w.timedOut)
+            res.waitTimedOut = true;
+          if (w.okDesc)
+            res.waitOk = w.okDesc;
+        }
+        const va = step.verify_after;
+        if (va && typeof va === "object") {
+          const v = await this.verifyAfterStep(tab2, va, stepTimeout, sessionId2);
+          res.verify = v;
+          if (!v.ok) {
+            res.ok = false;
+            res.code = ErrorCodes.ASSERT_FAILED;
+            res.message = `verify_after 未通过：${v.message}`;
+            if (v.report)
+              res.report = v.report;
+            if (step.optional === true)
+              res.optional = true;
+          }
+        }
         results.push(res);
         this.pushEvent?.({ event: "page.action", params: { sessionId: sessionId2, tab: tab2.id, step, result: res, ts: Date.now() } });
         await this.settle(tab2, params.settle ?? "dom");
-        tab2.journal.push("action", `${step.type} ${JSON.stringify(step.ref ?? step.key ?? "")} ok`);
+        const tgt = step.target;
+        const refLabel = step.ref ?? (tgt ? "target(" + (tgt.role ?? "") + " " + (tgt.name ?? tgt.label ?? tgt.text ?? "") + ")" : step.key ?? "");
+        tab2.journal.push("action", `${step.type} ${JSON.stringify(refLabel)} ${res.ok ? "ok" : "verify_after 未通过"}`);
+        if (!res.ok) {
+          if (step.optional === true)
+            continue;
+          ok2 = false;
+          break;
+        }
       } catch (e) {
         const code2 = e?.code ?? ErrorCodes.INTERNAL;
-        const res = { index: i, type: step.type, ok: false, code: code2, message: String(e?.message ?? e), durationMs: Date.now() - t02 };
-        tab2.journal.push("action", `${step.type} failed [${code2}]`);
+        const optional = step.optional === true;
+        const res = { index: i, type: step.type, ok: false, code: code2, message: String(e?.message ?? e), durationMs: Date.now() - t02, ...optional ? { optional: true } : {} };
+        if (e?.data && typeof e.data === "object") {
+          if (Array.isArray(e.data.candidates))
+            res.candidates = e.data.candidates;
+          if (e.data.locator)
+            res.locator = e.data.locator;
+          if (e.data.obscured)
+            res.obscured = true;
+        }
+        tab2.journal.push("action", `${step.type} failed [${code2}]${optional ? " (optional)" : ""}`);
         results.push(res);
         this.pushEvent?.({ event: "page.action", params: { sessionId: sessionId2, tab: tab2, step, result: res, ts: Date.now() } });
+        if (optional)
+          continue;
         ok2 = false;
         break;
       }
@@ -6848,6 +9422,78 @@ class SessionManager2 {
       snapshot = await this.observe(s2, tab2, params.detail ?? (changed ? "full" : "outline"));
     }
     return { ok: ok2, steps: results, status: "ok", diff, snapshot };
+  }
+  async verifyAfterStep(tab2, va, stepTimeout, sessionId2) {
+    await Promise.resolve().then(() => init_assert_core());
+    const timeout = Number(va.timeout_ms ?? Math.min(stepTimeout, 5000)) || 5000;
+    const r = await runChecksUntil(tab2, va, timeout);
+    if (r.ok)
+      return r;
+    let report;
+    try {
+      report = await buildEvidence(tab2, { checks: r.checks, message: r.message, sessionId: sessionId2, sid: tab2.snapshot?.sid, title: tab2.lastTitle ?? "" });
+    } catch {}
+    return { ...r, ...report ? { report } : {} };
+  }
+  async waitAfterStep(tab, wf, timeoutMs) {
+    if (wf.ms !== undefined && wf.ms > 0) {
+      await new Promise((r) => setTimeout(r, Math.min(Number(wf.ms) || 0, Math.max(100, timeoutMs))));
+      return { ok: true, timedOut: false, okDesc: `ms ${wf.ms}` };
+    }
+    const deadline = Date.now() + Math.max(100, Math.min(Number(timeoutMs) || 15000, 60000));
+    const urlMatch = (target, pattern) => {
+      if (!pattern)
+        return true;
+      const m = pattern.match(/^\/(.*)\/([a-z]*)$/);
+      if (m) {
+        try {
+          return new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i").test(target);
+        } catch {
+          return false;
+        }
+      }
+      if (pattern.includes("*")) {
+        const esc = pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+        return new RegExp("^" + esc + "$").test(target);
+      }
+      return target === pattern || target.includes(pattern);
+    };
+    while (Date.now() < deadline) {
+      let ok = true;
+      let desc;
+      if (wf.selector) {
+        ok = await tab.page.evaluate((s2) => {
+          try {
+            return !!document.querySelector(s2);
+          } catch {
+            return false;
+          }
+        }, wf.selector).catch(() => false);
+        desc = `selector ${wf.selector}`;
+      }
+      if (ok && wf.text) {
+        ok = await tab.page.evaluate((t) => (document.body?.innerText ?? "").includes(t), wf.text).catch(() => false);
+        desc = `text ${JSON.stringify(wf.text)}`;
+      }
+      if (ok && wf.url) {
+        ok = urlMatch(tab.page.url(), String(wf.url));
+        desc = `url ${wf.url}`;
+      }
+      if (ok && wf.js) {
+        ok = await tab.page.evaluate((c) => {
+          try {
+            return !!eval(c);
+          } catch {
+            return false;
+          }
+        }, wf.js).catch(() => false);
+        desc = `js ${wf.js.slice(0, 40)}`;
+      }
+      if (ok)
+        return { ok: true, timedOut: false, okDesc: desc };
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return { ok: false, timedOut: true };
   }
   askConfirm(s2, stepIndex, step, hit, requestId) {
     return new Promise((resolve) => {
@@ -6865,11 +9511,11 @@ class SessionManager2 {
         }
       };
       s2.pendingConfirms.set(requestId, pending);
-      const timeoutMs = Math.max(1000, Number(s2.policy.confirmTimeoutMs ?? 60000));
+      const timeoutMs2 = Math.max(1000, Number(s2.policy.confirmTimeoutMs ?? 60000));
       const timeout = setTimeout(() => {
         if (s2.pendingConfirms.delete(requestId))
           resolve(false);
-      }, timeoutMs);
+      }, timeoutMs2);
     });
   }
   async requestConfirm(s2, hit, stepIndex = 0, step = { type: "eval" }) {
@@ -7007,6 +9653,14 @@ class SessionManager2 {
         }
       }
       t.closedAt = Date.now();
+      (s2.closedTabs ??= new Map).set(t.id, { url: t.lastUrl ?? "", closedAt: t.closedAt });
+      const ct = s2.closedTabs;
+      while (ct.size > 32) {
+        const first = ct.keys().next().value;
+        if (first !== undefined)
+          ct.delete(first);
+      }
+      s2.lastTabClosedAt = t.closedAt;
       try {
         t.screencastCtl.release();
       } catch {}
@@ -7075,7 +9729,7 @@ function assertHttpUrl2(url) {
 function normSpace(s2) {
   return s2.split(/\s+/).join(" ").trim();
 }
-installSessionExt(SessionManager2);
+installSessionExt(SessionManager);
 
 // packages/daemon/src/main.ts
 init_trace();
@@ -7102,7 +9756,16 @@ var TRACED_METHODS = new Set([
   "page.inspect",
   "session.save",
   "session.restore",
-  "session.forget"
+  "session.forget",
+  "page.console",
+  "page.pdf",
+  "page.storage",
+  "page.assert",
+  "page.env",
+  "page.ax",
+  "page.forms",
+  "page.extract",
+  "page.highlight"
 ]);
 function summarize(result) {
   if (result === null || result === undefined)
@@ -7151,13 +9814,22 @@ function summarize(result) {
   return bits.join(" ").slice(0, 300);
 }
 var VERSION = "0.4.0";
+function idleTimeoutMs() {
+  const n = Number(process.env.AIB_IDLE_MS ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
 var clients = new Set;
+var lastActivityAt = Date.now();
+var inflight = 0;
+function touchActivity() {
+  lastActivityAt = Date.now();
+}
 function log(...args) {
   process.stderr.write(`[daemon] ${args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}
 `);
 }
 function daemonFile() {
-  return join7(paths().data, "daemon.json");
+  return join8(paths().data, "daemon.json");
 }
 function readDaemonInfo() {
   try {
@@ -7200,7 +9872,7 @@ async function main() {
     kernel = new Kernel({ headless: process.env.AIB_HEADLESS !== "0" });
     await kernel.ensure();
   } catch (e) {
-    writeFileSync2(join7(p.data, "daemon.error.json"), JSON.stringify({ code: e?.code ?? "INTERNAL", message: String(e?.message ?? e) }, null, 2));
+    writeFileSync3(join8(p.data, "daemon.error.json"), JSON.stringify({ code: e?.code ?? "INTERNAL", message: String(e?.message ?? e) }, null, 2));
     log("failed to start kernel:", e?.message ?? e);
     process.exit(2);
   }
@@ -7213,12 +9885,12 @@ async function main() {
       } catch {}
     }
   };
-  const manager = new SessionManager2(kernel, events);
+  const manager = new SessionManager(kernel, events);
   const httpServer = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, version: VERSION, pid: process.pid, kernel: kernel.info }));
+      res.end(JSON.stringify({ ok: true, version: VERSION, pid: process.pid, kernel: kernel.info, idleMs: idleTimeoutMs(), lastActivityAt }));
       return;
     }
     res.writeHead(404);
@@ -7242,6 +9914,7 @@ async function main() {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
   wss.on("connection", (ws) => {
+    touchActivity();
     const client = { send: (data) => {
       try {
         ws.send(data);
@@ -7270,6 +9943,8 @@ async function main() {
         return;
       }
       const t02 = Date.now();
+      touchActivity();
+      inflight++;
       const sessionId2 = String(msg.params?.sessionId ?? "default");
       try {
         const result = await dispatch(msg, manager, kernel);
@@ -7283,13 +9958,16 @@ async function main() {
         if (TRACED_METHODS.has(msg.method)) {
           appendTrace({ ts: t02, sessionId: sessionId2, method: msg.method, params: msg.params, ok: false, code: err.code, message: err.message, durationMs: Date.now() - t02 });
         }
+      } finally {
+        inflight--;
+        touchActivity();
       }
     });
   });
   await new Promise((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
   const port = httpServer.address().port;
   const info = { pid: process.pid, port, token, version: VERSION, startedAt: Date.now() };
-  writeFileSync2(daemonFile(), JSON.stringify(info, null, 2));
+  writeFileSync3(daemonFile(), JSON.stringify(info, null, 2));
   writeKernelInfo(kernel.info);
   log(`ready pid=${process.pid} port=${port} kernel=${resolution.flavor} ${kernel.info?.version}`);
   process.stdout.write(JSON.stringify({ ok: true, pid: process.pid, port, version: VERSION, kernel: kernel.info, protocol: PROTOCOL_VERSION }) + `
@@ -7315,11 +9993,25 @@ async function main() {
       if (existsSync5(f)) {
         const cur = JSON.parse(readFileSync4(f, "utf8"));
         if (cur.pid === process.pid)
-          unlinkSync(f);
+          unlinkSync2(f);
       }
     } catch {}
     process.exit(code2);
   };
+  const idleMs = idleTimeoutMs();
+  if (idleMs > 0) {
+    const every = Math.max(500, Math.min(15000, Math.floor(idleMs / 4)));
+    const idleTimer = setInterval(() => {
+      if (shuttingDown || inflight > 0)
+        return;
+      const idleFor = Date.now() - lastActivityAt;
+      if (idleFor >= idleMs) {
+        log(`idle for ${Math.round(idleFor / 1000)}s ≥ ${Math.round(idleMs / 1000)}s → shutting down (AIB_IDLE_MS)`);
+        shutdown(0);
+      }
+    }, every);
+    idleTimer.unref?.();
+  }
   process.on("SIGINT", () => void shutdown(0));
   process.on("SIGTERM", () => void shutdown(0));
   if (process.stdin && !process.stdin.isTTY && process.env.AIB_STDIN_SHUTDOWN === "1") {
@@ -7335,7 +10027,7 @@ async function dispatch(msg, manager, kernel) {
   const p = msg.params ?? {};
   switch (msg.method) {
     case "daemon.info":
-      return { version: VERSION, protocol: PROTOCOL_VERSION, pid: process.pid, kernel: kernel.info, kernelAlive: kernel.isAlive(), kernelRestarts: manager.kernelRestarts, sessions: manager.list().length };
+      return { version: VERSION, protocol: PROTOCOL_VERSION, pid: process.pid, kernel: kernel.info, kernelAlive: kernel.isAlive(), kernelRestarts: manager.kernelRestarts, sessions: manager.list().length, idleMs: idleTimeoutMs(), lastActivityAt };
     case "daemon.shutdown":
       setTimeout(() => process.exit(0), 50);
       return { ok: true };
@@ -7358,6 +10050,10 @@ async function dispatch(msg, manager, kernel) {
     case "session.stateLine":
       return { line: await manager.stateLine(p.sessionId) };
     case "session.snapshot": {
+      if (p.ax) {
+        const ax = await manager.axTree(p.sessionId, { tab: p.tab, maxLines: p.maxLines, budget: p.budget });
+        return { sid: "", tab: p.tab ?? "", url: "", title: "", status: "ax", text: ax.text, truncated: ax.truncated, elementCount: ax.lines, bytes: Buffer.byteLength(ax.text, "utf8"), ax: true };
+      }
       const snap = await manager.snapshot(p.sessionId, p);
       return {
         sid: snap.sid,
@@ -7370,7 +10066,8 @@ async function dispatch(msg, manager, kernel) {
         cursor: snap.cursor,
         elementCount: snap.elementCount,
         bytes: snap.bytes,
-        folded: snap.folded
+        folded: snap.folded,
+        ...snap.delta ? { delta: snap.delta } : {}
       };
     }
     case "page.open":
@@ -7440,6 +10137,21 @@ async function dispatch(msg, manager, kernel) {
     case "page.inspect": {
       return await manager.inspect(p.sessionId, { ref: p.ref, selector: p.selector, tab: p.tab });
     }
+    case "page.assert": {
+      return await manager.assert(p.sessionId, { ref: p.ref, selector: p.selector, target: p.target, url: p.url, text: p.text, value: p.value, visible: p.visible, checked: p.checked, count: p.count, no_console_errors: p.no_console_errors, no_failed_requests: p.no_failed_requests, include_report: p.include_report, tab: p.tab });
+    }
+    case "page.forms": {
+      return await manager.forms(p.sessionId, { op: p.op, values: p.values, form: p.form, tab: p.tab });
+    }
+    case "page.extract": {
+      return await manager.extract(p.sessionId, { op: p.op, index: p.index, fields: p.fields, within: p.within, save: p.save, format: p.format, tab: p.tab });
+    }
+    case "page.pickAt": {
+      return await manager.pickAt(p.sessionId, { x: p.x, y: p.y, tab: p.tab });
+    }
+    case "page.env": {
+      return await manager.env(p.sessionId, { viewport: p.viewport, user_agent: p.user_agent, locale: p.locale, timezone: p.timezone, color_scheme: p.color_scheme, offline: p.offline, throttle: p.throttle, http_auth: p.http_auth, clear_http_auth: p.clear_http_auth, tab: p.tab });
+    }
     case "page.wait": {
       return await manager.wait(p.sessionId, { for: p.for, text: p.text, ref: p.ref, selector: p.selector, url: p.url, js: p.js, status: p.status, minStatus: p.minStatus, timeoutMs: p.timeoutMs, tab: p.tab });
     }
@@ -7450,7 +10162,13 @@ async function dispatch(msg, manager, kernel) {
       return await manager.evalPage(p.sessionId, { code: code2, ref: p.ref, tab: p.tab, approved: !!p.approved });
     }
     case "page.net": {
-      return await manager.net(p.sessionId, { op: p.op, pattern: p.pattern, tab: p.tab, limit: p.limit });
+      return await manager.net(p.sessionId, { op: p.op, pattern: p.pattern, tab: p.tab, limit: p.limit, id: p.id, with_body: p.with_body, status: p.status, headers: p.headers, body: p.body, delay_ms: p.delay_ms, url: p.url });
+    }
+    case "page.media": {
+      return await manager.media(p.sessionId, { kinds: p.kinds, tab: p.tab, limit: p.limit, in_page: p.in_page, net: p.net });
+    }
+    case "page.download_via": {
+      return await manager.downloadVia(p.sessionId, { url: p.url, path: p.path, tab: p.tab, filename: p.filename });
     }
     case "page.events": {
       return await manager.events(p.sessionId, { since: p.since, limit: p.limit, tab: p.tab, kinds: p.kinds });
@@ -7487,6 +10205,15 @@ async function dispatch(msg, manager, kernel) {
     case "page.handoff": {
       return await manager.handoff(p.sessionId, { reason: p.reason, note: p.note, timeoutMs: p.timeoutMs });
     }
+    case "page.ask": {
+      return await manager.ask(p.sessionId, { question: p.question, options: p.options, multi: p.multi, allow_text: p.allow_text, timeoutMs: p.timeoutMs });
+    }
+    case "page.answer": {
+      return manager.answer(p.sessionId, { requestId: p.requestId, choice: p.choice, choices: p.choices, text: p.text });
+    }
+    case "page.highlight": {
+      return await manager.highlight(p.sessionId, { ref: p.ref, target: p.target, selector: p.selector, refs: p.refs, label: p.label, scroll: p.scroll, ttlMs: p.ttlMs, tab: p.tab });
+    }
     case "session.save": {
       return await manager.saveSession(p.sessionId);
     }
@@ -7498,6 +10225,21 @@ async function dispatch(msg, manager, kernel) {
     }
     case "session.consumeResumeNote": {
       return { note: manager.consumeResumeNote(p.sessionId) };
+    }
+    case "page.dom": {
+      return await manager.dom(p.sessionId, { op: p.op, ref: p.ref, selector: p.selector, depth: p.depth, tab: p.tab });
+    }
+    case "page.storage": {
+      return await manager.storage(p.sessionId, { op: p.op, kind: p.kind, key: p.key, value: p.value, domain: p.domain, url: p.url, tab: p.tab, approved: !!p.approved });
+    }
+    case "page.perf": {
+      return await manager.perf(p.sessionId, { op: p.op, tab: p.tab, top: p.top });
+    }
+    case "page.console": {
+      return manager.consoleLog(p.sessionId, { since: p.since, level: p.level, limit: p.limit, clear: p.clear, tab: p.tab });
+    }
+    case "page.pdf": {
+      return await manager.pdf(p.sessionId, { format: p.format, landscape: p.landscape, printBackground: p.printBackground, scale: p.scale, tab: p.tab, path: p.path });
     }
     case "page.downloads": {
       return manager.downloads(p.sessionId, Number(p.limit ?? 30));

@@ -62,3 +62,26 @@ dsh-e2e          31 passed, 0 failed   （打包产物 lib/index.js + ctx.inject
 - OOPIF `fill` 用 `execCommand('insertText')`（React 受控组件可能不生效）；OOPIF `drag` 不能跨 frame。
 - `browser_wait` 的 `response` 条件没有专门测试；点击遮挡诊断（hitTest）只做了冒烟级验证。
 - 面板 UI 没有把 U7/U8/U9/U10 新能力全暴露（仅空态「恢复会话」）。
+
+## 六、v0.4.1 补丁：连接层「无法连接 daemon：」空消息
+
+- **现象**：DSH 桌面端调用 `browser_open` 返回 `Error: 无法连接 daemon：`（冒号后为空，无堆栈），而 daemon 实际存活、`/health` 200。
+- **根因（已用 DSH 自带 node24 复现）**：
+  1. Electron/Node 24 的原生 `WebSocket` 握手失败（401 或端口无人监听）时 `error` 事件 `e.message === ""`，`e.error` 是只有 stack/message 的 TypeError，真信息只有 `close 1006`；旧代码 `e?.message ?? e` 得到空串。
+  2. 插件 `clientFor()` 把第一次 `connect()` 的 `RpcClient` 永久缓存，不再校验 `/health`；daemon 重启换 port/token 后旧连接一直失败，不会自愈。
+- **修复**：`packages/client/src/index.ts` 新增 `describeWsError()` + `RpcClient.connect()` 的 close 兜底，错误带 `port/pid/reason/authFailed`；新增 `DaemonLink`（存活检查 + `/health` pid 校验 + 自动重连），插件 `clientFor()` 改用它。`packages/plugin/src/index.ts` 同步改名（原 `rpc` → `current`）。
+- **测试**：新增 `tests/client-conn.ts` 25 项并接入 `bun run test`（现 12 套 280 项）。`tsc --noEmit` 0 error；`dsh-e2e` 31 项通过；`build:plugin` 已重建。
+
+## 七、v0.4.2 增量更新（三篇文章可借鉴之处）
+
+来源：[1] chrome-devtools-mcp CLI 的 daemon 生命周期；[2] Tencent BrowserSkill 的协议层 TAB_CLOSED / 断点续传；[3] agent-browser 的可访问性树 snapshot 与 delta 输出。
+
+| 更新 | 借鉴点 | 实现 |
+| --- | --- | --- |
+| daemon 空闲退出 | [1] daemon 后台常驻、空闲 1 小时退出（可配置） | `AIB_IDLE_MS>0` 时 idle 定时器（无在途 RPC 且末次活动超阈值）→ 优雅 shutdown；`/health`/`daemon.info` 带 `idleMs`/`lastActivityAt`；退出后 `ensureDaemon()`/`DaemonLink` 自动拉起 |
+| `TAB_CLOSED` 错误码 | [2] 协议层 `TAB_CLOSED` 事件（tab 中途关闭返回明确错误码而非静默失败） | `ErrorCodes.TAB_CLOSED`：已关闭 tab id 的操作、标签全关后的操作都报 TAB_CLOSED（带关闭前 URL）；从未打开过标签仍 `NOT_FOUND`；`closedTabs` 记住最近 32 个；`fmtAct` 给恢复提示 |
+| handoff 检查点 | [2] 检查点序列化：URL / DOM 快照 / 已填字段 / 操作步骤；恢复后从最近检查点继续 | `handoff` 挂起前记 `{url,title,tab,fields(非密码),recentHuman}`（内存，不写盘）；恢复后返回 `checkpoint` + `after` + `urlChanged`；插件输出「接管断点：…」 |
+| `browser_snapshot({delta:true})` | [3] `snapshot --delta`：首次全量，之后只发变化（add/remove/replace） | `SnapshotState.lines` 保留摆前完整行；`delta` 模式逐行 diff（前缀/后缀对齐）→ `+/-/~`；无变化 `unchanged`；换 URL / 换 detail / within / cursor → 自动退回全量。`session.snapshot` 返回 `delta`，`fmtSnapshot` 标 `delta`/`unchanged` |
+
+- **测试**：`tests/v042.ts` 22 项（A 隔离 home + AIB_IDLE_MS=1500 起独立 daemon → 空闲退出 → 自动拉起；B TAB_CLOSED；C handoff checkpoint；D delta）。接入 `bun run test` → 13 套 **302 项**；`dsh-e2e` 31 项；`tsc --noEmit` 0 error。
+- **注意**：本机完整 Chromium 在部分 ACL 环境会 `ProcessSingleton` 失败（headless-shell 正常）；v042 的 A 组用 `AIB_KERNEL_PREF=headless`。

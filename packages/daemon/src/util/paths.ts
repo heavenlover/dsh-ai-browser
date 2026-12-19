@@ -48,6 +48,8 @@ export interface Paths {
   downloads: string
   traces: string
   sessions: string
+  exports: string
+  reports: string
 }
 
 /**
@@ -78,6 +80,8 @@ export function paths(): Paths {
     downloads: join(data, 'downloads'),
     traces: join(data, 'traces'),
     sessions: join(data, 'sessions'),
+    exports: join(data, 'exports'),
+    reports: join(data, 'reports'),
   }
 }
 

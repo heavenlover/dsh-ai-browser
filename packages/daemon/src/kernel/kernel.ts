@@ -7,6 +7,7 @@
  * 页面模型与动作全部走原始 CDP（见 ../model、../act），Playwright 不进入热路径。
  */
 import { createRequire } from 'node:module'
+import { spawn as spawnChild, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BrowserError, ErrorCodes } from '@dsh-ai-browser/protocol'
@@ -88,6 +89,8 @@ export class Kernel {
   private savedEnv?: { tmp?: string; temp?: string; tmpdir?: string }
   /** 内核代际号：每次（重新）启动 +1；会话层据此判断 Context 是否已失效。 */
   generation = 0
+  /** Windows 自 spawn 时保存子进程（close 时 kill）。 */
+  private child?: ChildProcess
   /** 内核意外断开（进程被杀等）时回调（SessionManager 用来清掉失效会话并通知）。 */
   onDisconnected?: () => void
 
@@ -127,18 +130,56 @@ export class Kernel {
     process.env.TEMP = this.tempDir
     process.env.TMPDIR = this.tempDir
     const userDataDir = join(this.tempDir, 'profile')
+    try { mkdirSync(userDataDir, { recursive: true }) } catch { /* ignore */ }
     const { chromium } = playwright()
-    const server = await (chromium as any).launchServer({
-      executablePath: this.resolution.executablePath,
-      headless,
-      args: this.buildArgs(),
-      // 让 Playwright 用 pipe 或端口自行处理 CDP；我们只拿 wsEndpoint 连线。
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      handleSIGHUP: false,
-    })
+    // Windows：Playwright 的 launchServer 内部 spawn 没带 windowsHide，chrome-headless-shell.exe 是 console
+    // 子系统程序 → 会弹一个黑色控制台窗口。所以 Windows 上改成自己 spawn（windowsHide:true + --remote-debugging-port=0）
+    // 再 chromium.connectOverCDP(ws) 连上；其余平台仍用 launchServer。
+    let server: any
+    let browser: PwBrowser
+    if (process.platform === 'win32') {
+      const args = [
+        `--user-data-dir=${userDataDir}`,
+        '--remote-debugging-port=0',
+        '--no-sandbox',
+        '--no-startup-window',
+        ...(headless ? ['--headless', '--hide-scrollbars', '--mute-audio', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'] : []),
+        ...this.buildArgs(),
+      ]
+      const child = spawnChild(this.resolution.executablePath, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env },
+      })
+      this.child = child
+      const wsEndpoint = await new Promise<string>((resolve, reject) => {
+        let buf = ''
+        const timer = setTimeout(() => reject(new BrowserError(ErrorCodes.INTERNAL, `内核 15s 内未就绪（未输出 DevTools ws 地址）：${buf.slice(0, 300)}`)), 15000)
+        const onData = (d: any) => {
+          buf += String(d)
+          const m = buf.match(/DevTools listening on (ws:\/\/\S+)/)
+          if (m) { clearTimeout(timer); resolve(m[1].trim()) }
+        }
+        child.stdout?.on('data', onData)
+        child.stderr?.on('data', onData)
+        child.once('exit', (code) => { clearTimeout(timer); reject(new BrowserError(ErrorCodes.INTERNAL, `内核进程提前退出（code ${code}）：${buf.slice(0, 300)}`)) })
+        child.once('error', (e: any) => { clearTimeout(timer); reject(new BrowserError(ErrorCodes.INTERNAL, `无法启动内核：${String(e?.message ?? e).slice(0, 200)}`)) })
+      })
+      browser = await chromium.connectOverCDP(wsEndpoint)
+      server = { wsEndpoint: () => wsEndpoint, close: async () => { try { child.kill() } catch { /* ignore */ } } }
+    } else {
+      server = await (chromium as any).launchServer({
+        executablePath: this.resolution.executablePath,
+        headless,
+        args: this.buildArgs(),
+        // 让 Playwright 用 pipe 或端口自行处理 CDP；我们只拿 wsEndpoint 连线。
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
+      })
+      browser = await chromium.connect(server.wsEndpoint())
+    }
     this.server = server
-    const browser = await chromium.connect(server.wsEndpoint())
     this.browser = browser
     this.generation++
     // 浏览器进程意外退出（被杀/崩溃）：清掉 this.browser 以便下次 ensure() 自动重启，并通知会话层清理失效 Context
@@ -147,6 +188,8 @@ export class Kernel {
       if (this.generation !== myGen) return
       this.browser = undefined
       this.server = undefined
+      try { this.child?.kill() } catch { /* ignore */ }
+      this.child = undefined
       try { this.onDisconnected?.() } catch { /* ignore */ }
     })
     this.info = {
@@ -159,14 +202,15 @@ export class Kernel {
     }
   }
 
-  /** 新建一个隔离的 BrowserContext。每个 DSH 会话一个。 */
+  /** 新建一个隔离的 BrowserContext。每个 DSH 会话一个。
+   *  注意：locale / timezone 不在这里设（Playwright 会在 context 层做 CDP override，导致运行期无法再用
+   *  Emulation.setTimezoneOverride / setLocaleOverride 改）；默认值改为在 bindPage 里通过 CDP 逐页设，
+   *  这样 browser_env 可以随时改。 */
   async newContext(): Promise<PwContext> {
     await this.ensure()
     const vp = this.opts.viewport ?? { width: 1280, height: 800 }
     const context = await this.browser!.newContext({
       viewport: vp,
-      locale: 'zh-CN',
-      timezoneId: 'Asia/Shanghai',
       acceptDownloads: true,
     })
     return context
@@ -200,6 +244,8 @@ export class Kernel {
     }
     this.browser = undefined
     this.server = undefined
+    try { this.child?.kill() } catch { /* ignore */ }
+    this.child = undefined
     if (this.savedEnv) {
       if (this.savedEnv.tmp === undefined) delete process.env.TMP; else process.env.TMP = this.savedEnv.tmp
       if (this.savedEnv.temp === undefined) delete process.env.TEMP; else process.env.TEMP = this.savedEnv.temp

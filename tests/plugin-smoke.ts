@@ -69,7 +69,7 @@ async function main() {
   for (const cb of injectCallbacks) cb()
   check('webServer 就绪后注册了 /ai-browser 路由（prefix）', routeRegs.length === 1 && routeRegs[0].path === '/ai-browser' && typeof routeRegs[0].handler === 'function', routeRegs.map((r) => r.path))
 
-  check("注册了 19 个 browser_* 工具", registeredTools.size === 19, [...registeredTools.keys()])
+  check("注册了 32 个 browser_* 工具", registeredTools.size === 32, [...registeredTools.keys()])
   check('注册了 /browser 命令', registeredCommands.has('browser'))
   check('注册了内嵌技能 ai-browser', registeredSkills.some((s) => s.name === 'ai-browser' && String(s.content).includes('browser_act')), registeredSkills.map((s) => s.name))
   check('注册了 system-prompt/assemble 钩子', promptHooks.length === 1)

@@ -59,6 +59,20 @@ export interface Handoff {
   timer?: any
 }
 
+/** browser_ask（v0.7）：面板里等用户回答的一个问题。 */
+export interface PendingAsk {
+  requestId: string
+  question: string
+  options?: string[]
+  multi?: boolean
+  allow_text?: boolean
+  createdAt: number
+  deadlineAt?: number
+  answers: number
+  resolve: (r: { answered: boolean; choice?: string | null; choices?: string[]; text?: string; elapsedMs: number; timedOut?: boolean }) => void
+  timer?: any
+}
+
 export interface DownloadRecord {
   id: string
   ts: number
@@ -86,6 +100,10 @@ export interface Session {
   pendingConfirms: Map<string, PendingConfirm>
   /** 用户接管请求（browser_handoff 挂起在这里；用户 resume 后 resolve）。 */
   handoff?: Handoff
+  /** 待用户回答的问题（browser_ask 挂起在这里；面板回答后 resolve）。 */
+  ask?: PendingAsk
+  /** 最近一次提问的答案（下一次工具结果带上，避免面板回答没人看到）。 */
+  lastAsk?: { question: string; answer: { answered: boolean; choice?: string | null; choices?: string[]; text?: string; elapsedMs: number; timedOut?: boolean }; ts: number }
   /** 用户上次接管恢复时留下的备注（下次状态头/工具结果带给 AI，读后清除）。 */
   resumeNote?: { note: string; elapsedMs: number; ts: number }
   /** 人工接管操作计数（不算 AI 的 toolCalls）。 */
@@ -94,6 +112,12 @@ export interface Session {
   downloads: DownloadRecord[]
   /** 最近一次关闭时间（面板可提示）。 */
   lastClosedAt?: number
+  /** 已关闭的标签（id → 简要信息，最多 32 个）：旧 ref 指向它们时报 TAB_CLOSED。 */
+  closedTabs?: Map<string, { url: string; closedAt: number }>
+  /** 上一次有标签被关闭的时间。 */
+  lastTabClosedAt?: number
+  /** handoff 挂起时的检查点（URL/标题/已填字段/最近人类动作）；恢复后随结果返回并清除。 */
+  handoffCheckpoint?: any
 }
 
 export class SessionManager {
@@ -120,6 +144,7 @@ export class SessionManager {
         if (!s) continue
         for (const [rid, p] of s.pendingConfirms) { try { p.resolve(false) } catch { /* ignore */ } s.pendingConfirms.delete(rid) }
         this.settleHandoff(s, { resumed: false })
+        this.settleAsk(s, { answered: false, timedOut: true })
         for (const t of s.tabs) { try { t.screencastCtl.release() } catch { /* ignore */ } }
       }
       this.sessions.clear()
@@ -185,6 +210,7 @@ export class SessionManager {
       s.pendingConfirms.delete(id)
     }
     this.settleHandoff(s, { resumed: false })
+    this.settleAsk(s, { answered: false })
     for (const t of s.tabs) { try { t.screencastCtl.release() } catch { /* ignore */ } }
     s.lastClosedAt = Date.now()
     try {
@@ -203,6 +229,16 @@ export class SessionManager {
     if (h.timer) clearTimeout(h.timer)
     const elapsedMs = Date.now() - h.createdAt
     try { h.resolve({ resumed: r.resumed, note: r.note, elapsedMs, timedOut: r.timedOut }) } catch { /* ignore */ }
+  }
+
+  /** 结束挂起的提问（用户回答 / 会话关闭 / 超时）。 */
+  settleAsk(s: Session, r: { answered: boolean; choice?: string | null; choices?: string[]; text?: string; timedOut?: boolean }): void {
+    const a = s.ask
+    if (!a) return
+    s.ask = undefined
+    if (a.timer) clearTimeout(a.timer)
+    const elapsedMs = Date.now() - a.createdAt
+    try { a.resolve({ ...r, elapsedMs }) } catch { /* ignore */ }
   }
 
   private titleOf(t: Tab): string {
@@ -242,6 +278,10 @@ export class SessionManager {
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
     await cdp.send('DOM.enable' as any)
+    // 默认 locale/timezone（从 context 层移到 CDP 逐页设，使 browser_env 运行期可改）；会话级 env 优先
+    try { await cdp.send('Emulation.setLocaleOverride' as any, { locale: (s as any).envLocale ?? 'zh-CN' } as any) } catch { /* ignore */ }
+    try { await cdp.send('Emulation.setTimezoneOverride' as any, { timezoneId: (s as any).envTimezone ?? 'Asia/Shanghai' } as any) } catch { /* ignore */ }
+    if ((s as any).envUserAgent) { try { await cdp.send('Emulation.setUserAgentOverride' as any, { userAgent: (s as any).envUserAgent } as any) } catch { /* ignore */ } }
     const id: TabId = `t${++s.tabCounter}`
     const sc = createScreencast()
     const tab: Tab = {
@@ -336,14 +376,27 @@ export class SessionManager {
   }
 
   active(s: Session): Tab {
-    if (!s.activeTab) throw new BrowserError(ErrorCodes.NOT_FOUND, '该会话还没有打开的标签页；先调用 browser_open')
+    if (!s.activeTab) {
+      // 标签全被关了 vs 还没开过：用是否曾创建过标签/关过标签来区分，Agent 能据此决定重开还是先 open
+      const everHad = s.tabCounter > 0 || !!s.lastTabClosedAt
+      throw new BrowserError(everHad ? ErrorCodes.TAB_CLOSED : ErrorCodes.NOT_FOUND, everHad
+        ? '标签页已关闭（会话里已没有打开的标签页）；需要时重新 browser_open 或 browser_tabs({op:"new"}) 后再操作'
+        : '该会话还没有打开的标签页；先调用 browser_open')
+    }
     return s.activeTab
   }
 
   tab(s: Session, id?: TabId): Tab {
     if (!id) return this.active(s)
     const t = s.tabs.find((x) => x.id === id)
-    if (!t) throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到标签页 ${id}`)
+    if (!t) {
+      // 明确区分「标签被关了」与「标签 id 不存在」：前者给出可恢复提示
+      const closed = s.closedTabs?.get(id)
+      if (closed) {
+        throw new BrowserError(ErrorCodes.TAB_CLOSED, `标签页 ${id} 已关闭（${closed.url || 'about:blank'}）；请重新 browser_open 或用 browser_tabs({op:"list"}) 看当前标签`, { tab: id, url: closed.url, closedAt: closed.closedAt })
+      }
+      throw new BrowserError(ErrorCodes.NOT_FOUND, `找不到标签页 ${id}`)
+    }
     return t
   }
 
@@ -389,8 +442,8 @@ export class SessionManager {
   }
 
   /** 采集快照并记住为当前。 */
-  async observe(s: Session, tab: Tab, detail: Detail = 'outline', within?: string, budget?: number, cursor?: string): Promise<SnapshotState> {
-    const { snap, elements } = await takeSnapshotWithElements({ page: tab.page, cdp: tab.cdp, tab: tab.id, detail, within, budget, previous: tab.snapshot, cursor })
+  async observe(s: Session, tab: Tab, detail: Detail = 'outline', within?: string, budget?: number, cursor?: string, delta = false): Promise<SnapshotState> {
+    const { snap, elements } = await takeSnapshotWithElements({ page: tab.page, cdp: tab.cdp, tab: tab.id, detail, within, budget, previous: tab.snapshot, cursor, delta } as any)
     // cursor 续读不替换当前快照（ref 仍属于首次快照的 sid），只返回续读片段
     if (!cursor) {
       tab.snapshot = snap
@@ -406,12 +459,12 @@ export class SessionManager {
     return snap
   }
 
-  /** 重新观察（工具 browser_snapshot）。 */
-  async snapshot(sessionId: string, opts: { detail?: Detail; within?: string; tab?: TabId; budget?: number; cursor?: string } = {}): Promise<SnapshotState> {
+  /** 重新观察（工具 browser_snapshot）。delta=true：与上一次快照逐行对比，只输出差异（无上次 / 换了 URL / 不同 detail → 自动退回全量）。 */
+  async snapshot(sessionId: string, opts: { detail?: Detail; within?: string; tab?: TabId; budget?: number; cursor?: string; delta?: boolean } = {}): Promise<SnapshotState> {
     const s = await this.ensure(sessionId)
     const tab = this.tab(s, opts.tab)
     s.toolCalls++
-    const snap = await this.observe(s, tab, opts.detail ?? 'outline', opts.within, opts.budget, opts.cursor)
+    const snap = await this.observe(s, tab, opts.detail ?? 'outline', opts.within, opts.budget, opts.cursor, !!opts.delta)
     if (opts.cursor) {
       // 续读片段沿用当前快照的 sid（ref 仍指向首次快照）
       return { ...snap, sid: tab.snapshot?.sid ?? snap.sid }
@@ -453,6 +506,25 @@ export class SessionManager {
   /** 为一组步骤预取确认信息（元素名/href/是否在密码表单下）。 */
   private async confirmHints(tab: Tab, step: ActStep): Promise<{ name?: string; href?: string; download?: boolean; inPasswordForm?: boolean } | undefined> {
     const ref = (step as any).ref
+    const loc = (step as any).target
+    if (!ref && loc && typeof loc === 'object') {
+      // U23：target 定位器——先解析出元素（失败就返回 undefined；真正的解析在 performStep 里，会让这一步以对应错误失败）
+      try {
+        const steps = await import('./act/steps.ts')
+        const t: any = await steps.resolveLocator(tab, loc, 800)
+        if (t.kind === 'oopif') {
+          const h = await t.oopif.handle.evaluate((el: any) => {
+            const a = el.closest ? el.closest('a') : null
+            const f = el.closest ? el.closest('form') : null
+            return { name: String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('value') || '').trim().slice(0, 80), href: a ? (a.href || '') : '', download: !!(a && a.hasAttribute('download')) || !!el.hasAttribute('download'), inPasswordForm: !!(f && f.querySelector('input[type=password]')) }
+          }).catch(() => undefined)
+          return h ?? { name: t.matched?.name }
+        }
+        return await steps.describeTargetForConfirm(tab, t)
+      } catch {
+        return undefined
+      }
+    }
     if (!ref) {
       if (step.type === 'press' && (step as any).key === 'Enter' && tab.snapshot) {
         // Enter 提交：看当前焦点元素所在表单
@@ -481,7 +553,8 @@ export class SessionManager {
         returnByValue: false,
       } as any)) as any
       const id = objectId?.result?.objectId
-      if (!id) return { name: entry.name }
+      // 元素已不在页面上（旧 ref，待会 resolveRef 会报 STALE_REF/重绑）→ 不拿旧名去触发确认
+      if (!id) return undefined
       const r = (await tab.cdp.send('Runtime.callFunctionOn', {
         objectId: id,
         functionDeclaration: `function(){
@@ -543,19 +616,55 @@ export class SessionManager {
           }
         }
       }
+      const stepTimeout = Number((step as any).timeout_ms ?? params.timeoutMs ?? 15000) || 15000
       try {
-        const r = await performStep({ tab, session: s, step, timeoutMs: params.timeoutMs ?? 15000 })
+        const r = await performStep({ tab, session: s, step, timeoutMs: stepTimeout })
         const res: StepResult = { index: i, type: step.type, ok: true, durationMs: Date.now() - t0, ...r }
+        // 步骤级 wait_for：该步成功后等条件满足；超时不算失败，只记 waitTimedOut + warning
+        const wf = (step as any).wait_for
+        if (wf && typeof wf === 'object') {
+          const w = await this.waitAfterStep(tab, wf, stepTimeout)
+          if (w.timedOut) res.waitTimedOut = true
+          if (w.okDesc) res.waitOk = w.okDesc
+        }
+        // U30 verify_after：该步成功后必须满足的断言（不满足则这一步 ok:false + ASSERT_FAILED，并生成证据包）
+        const va = (step as any).verify_after
+        if (va && typeof va === 'object') {
+          const v = await this.verifyAfterStep(tab, va, stepTimeout, sessionId)
+          res.verify = v
+          if (!v.ok) {
+            res.ok = false
+            res.code = ErrorCodes.ASSERT_FAILED as any
+            res.message = `verify_after 未通过：${v.message}`
+            if (v.report) res.report = v.report
+            if ((step as any).optional === true) res.optional = true
+          }
+        }
         results.push(res)
         this.pushEvent?.({ event: 'page.action', params: { sessionId, tab: tab.id, step, result: res, ts: Date.now() } })
         await this.settle(tab, params.settle ?? 'dom')
-        tab.journal.push('action', `${step.type} ${JSON.stringify((step as any).ref ?? (step as any).key ?? '')} ok`)
+        const tgt = (step as any).target
+        const refLabel = (step as any).ref ?? (tgt ? 'target(' + (tgt.role ?? '') + ' ' + (tgt.name ?? tgt.label ?? tgt.text ?? '') + ')' : (step as any).key ?? '')
+        tab.journal.push('action', `${step.type} ${JSON.stringify(refLabel)} ${res.ok ? 'ok' : 'verify_after 未通过'}`)
+        if (!res.ok) {
+          if ((step as any).optional === true) continue
+          ok = false
+          break
+        }
       } catch (e: any) {
         const code = e?.code ?? ErrorCodes.INTERNAL
-        const res: StepResult = { index: i, type: step.type, ok: false, code, message: String(e?.message ?? e), durationMs: Date.now() - t0 }
-        tab.journal.push('action', `${step.type} failed [${code}]`)
+        const optional = (step as any).optional === true
+        const res: StepResult = { index: i, type: step.type, ok: false, code, message: String(e?.message ?? e), durationMs: Date.now() - t0, ...(optional ? { optional: true } : {}) }
+        // 语义定位器：把错误附带的信息（候选列表/定位器）带回结果（不抛到 RPC 层）
+        if (e?.data && typeof e.data === 'object') {
+          if (Array.isArray((e.data as any).candidates)) (res as any).candidates = (e.data as any).candidates
+          if ((e.data as any).locator) (res as any).locator = (e.data as any).locator
+          if ((e.data as any).obscured) (res as any).obscured = true
+        }
+        tab.journal.push('action', `${step.type} failed [${code}]${optional ? ' (optional)' : ''}`)
         results.push(res)
         this.pushEvent?.({ event: 'page.action', params: { sessionId, tab, step, result: res, ts: Date.now() } })
+        if (optional) continue
         ok = false
         break
       }
@@ -567,6 +676,61 @@ export class SessionManager {
       snapshot = await this.observe(s, tab, params.detail ?? (changed ? 'full' : 'outline'))
     }
     return { ok, steps: results, status: 'ok', diff, snapshot }
+  }
+
+  /** U30 verify_after：在该步成功后必须满足的断言（超时内轮询）；失败时生成证据包（同一套 buildEvidence）。 */
+  private async verifyAfterStep(tab: Tab, va: any, stepTimeout: number, sessionId: string): Promise<{ ok: boolean; checks: Array<{ name: string; ok: boolean; expected: any; actual: any }>; message: string; report?: { path: string; md: string; screenshot?: string } }> {
+    const { runChecksUntil, buildEvidence } = await import('./assert_core.ts')
+    const timeout = Number(va.timeout_ms ?? Math.min(stepTimeout, 5000)) || 5000
+    const r = await runChecksUntil(tab, va, timeout)
+    if (r.ok) return r
+    let report: { path: string; md: string; screenshot?: string } | undefined
+    try {
+      report = await buildEvidence(tab, { checks: r.checks, message: r.message, sessionId, sid: tab.snapshot?.sid, title: tab.lastTitle ?? '' })
+    } catch { /* ignore */ }
+    return { ...r, ...(report ? { report } : {}) }
+  }
+
+  /** 步骤级 wait_for（browser_act 每步的 wait_for）：按 ms/selector/text/url/js 判定，全部满足才 ok；超时返回 timedOut。 */
+  private async waitAfterStep(tab: Tab, wf: { selector?: string; text?: string; url?: string; js?: string; ms?: number }, timeoutMs: number): Promise<{ ok: boolean; timedOut: boolean; okDesc?: string }> {
+    if (wf.ms !== undefined && wf.ms > 0) {
+      await new Promise((r) => setTimeout(r, Math.min(Number(wf.ms) || 0, Math.max(100, timeoutMs))))
+      return { ok: true, timedOut: false, okDesc: `ms ${wf.ms}` }
+    }
+    const deadline = Date.now() + Math.max(100, Math.min(Number(timeoutMs) || 15000, 60000))
+    const urlMatch = (target: string, pattern: string): boolean => {
+      if (!pattern) return true
+      const m = pattern.match(/^\/(.*)\/([a-z]*)$/)
+      if (m) { try { return new RegExp(m[1], m[2].includes('i') ? m[2] : m[2] + 'i').test(target) } catch { return false } }
+      if (pattern.includes('*')) {
+        const esc = pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')
+        return new RegExp('^' + esc + '$').test(target)
+      }
+      return target === pattern || target.includes(pattern)
+    }
+    while (Date.now() < deadline) {
+      let ok = true
+      let desc: string | undefined
+      if (wf.selector) {
+        ok = await tab.page.evaluate((s2: string) => { try { return !!document.querySelector(s2) } catch { return false } }, wf.selector).catch(() => false)
+        desc = `selector ${wf.selector}`
+      }
+      if (ok && wf.text) {
+        ok = await tab.page.evaluate((t: string) => (document.body?.innerText ?? '').includes(t), wf.text).catch(() => false)
+        desc = `text ${JSON.stringify(wf.text)}`
+      }
+      if (ok && wf.url) {
+        ok = urlMatch(tab.page.url(), String(wf.url))
+        desc = `url ${wf.url}`
+      }
+      if (ok && wf.js) {
+        ok = await tab.page.evaluate((c: string) => { try { return !!eval(c) } catch { return false } }, wf.js).catch(() => false)
+        desc = `js ${wf.js.slice(0, 40)}`
+      }
+      if (ok) return { ok: true, timedOut: false, okDesc: desc }
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    return { ok: false, timedOut: true }
   }
 
   /** 等待用户对某个敏感动作的决定（browser_confirm / 面板 / /browser confirm）。默认 60s 超时视为拒绝。 */
@@ -704,6 +868,11 @@ export class SessionManager {
       s.tabs = s.tabs.filter((x) => x !== t)
       if (s.activeTab === t) { s.activeTab = s.tabs[s.tabs.length - 1]; if (s.activeTab) { try { await s.activeTab.page.bringToFront() } catch { /* ignore */ } } }
       t.closedAt = Date.now()
+      // 记住被关闭的标签（最多 32 个）：之后对旧 ref 操作时报 TAB_CLOSED 而非笼统 STALE_REF
+      ;((s as any).closedTabs ??= new Map()).set(t.id, { url: t.lastUrl ?? '', closedAt: t.closedAt })
+      const ct = (s as any).closedTabs as Map<string, any>
+      while (ct.size > 32) { const first = ct.keys().next().value as string; if (first !== undefined) ct.delete(first) }
+      ;(s as any).lastTabClosedAt = t.closedAt
       // 关掉最后一个标签：直接停掉 screencast（不发无意义的轮询】，同时清理残留帧
       try { t.screencastCtl.release() } catch { /* ignore */ }
       t.screencast.frame = undefined

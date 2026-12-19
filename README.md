@@ -1,6 +1,6 @@
 # dsh-ai-browser · 给 DeepSeek Harness 的 AI 专用浏览器
 
-> **状态**：v0.4，M0–M4+ 已实现 + 面板重做/人类接管/handoff + 表格/下载/弹窗/新动作/多会话 + OOPIF/会话持久化/等待与诊断/截图增强/全链路 trace，19 个工具，测试 286 项全绿（11 套 255 项 + dsh-e2e 31 项）。
+> **状态**：v0.7，32 个工具。v0.5：DevTools 面板视图（console/dom/storage/perf）、动作层可编排（wait_for/optional/delay_ms/assert）、网络可控性（detail/mock/rewrite）、环境模拟、可观测性（AX/PDF/console）、媒体（media/download）。v0.6：表单语义层（browser_forms）+ 语义定位器（browser_act 的 target）+ 结构化抽取（browser_extract）+ 验证闭环（no_console_errors/no_failed_requests/verify_after/证据包）+ 面板 DevTools-lite（diag 徽标 / 拾取器 / 时间线筛选）。v0.7：人机协同（browser_ask 向用户提问 + browser_highlight 画面高亮框）。
 > 一个 **为 AI 而不是为人**设计界面的浏览器：内核用开源 Chromium（**不用 Edge，也不依赖系统 Chrome**），上层自研「页面理解层 + 动作层 + 协议层」，以 **DeepSeek Harness（DSH）插件 + 独立守护进程**的形式交付，让 Agent 用最少的 token、可验证、可审计地完成网页任务。
 >
 > **本文件结构**：第 0–8 节是「开发者上手」（怎么跑、怎么改、怎么测、怎么装、常见坑、环境变量）；第 9 节是设计文档索引；第 10–25 节是原始设计稿（总纲，接口细节可调，但「设计原则」和「安全模型」两条红线不要动），第 25 节是当前实现细节与测试矩阵。
@@ -24,7 +24,7 @@ Agent 读快照，再调 browser_act([{type:"fill",ref:"@e3",text:"…"}])
 ```
 
 - **daemon 是唯一碰浏览器的东西**（`packages/daemon`），对外只开 `node:http + ws` 的 JSON-RPC。
-- **插件是薄壳**（`packages/plugin`）：注册 19 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
+- **插件是薄壳**（`packages/plugin`）：注册 28 个 `browser_*` 工具、`/browser` 命令、系统提示段、内嵌技能、`/ai-browser/*` HTTP 路由；客户端（`client/client.js`）注册右侧栏原生标签。
 - **client**（`packages/client`）是共用连接层：`ensureDaemon()`（不在线就自动拉起）+ `RpcClient`。
 - **protocol**（`packages/protocol`）：共享类型/错误码。
 - **cli**（`packages/cli`）：`aib` 独立调试命令，脱离 DSH 也能驱动浏览器。
@@ -99,7 +99,7 @@ ai-browser/
 │  ├─ kernel/kernel.ts launchServer/connect、项目内 TMP、browser.on('disconnected') 崩溃回调
 │  └─ util/paths.ts    PROJECT_ROOT 定位 + data/browsers 候选
 ├─ packages/plugin/
-│  ├─ src/index.ts     host 插件：19 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
+│  ├─ src/index.ts     host 插件：28 个 browser_* 工具、/browser 命令、system-prompt 段、内嵌技能、/ai-browser 路由
 │  ├─ client/client.js 客户端插件（__ModuleLoader__）：右侧栏原生标签「AI 浏览器」+ guide 卡片
 │  ├─ skills/ai-browser/SKILL.md  内嵌技能（模型可见的使用手册）
 │  ├─ cordis.patch.yml   DSH bundle patch（insert: id=ai-browser, name=dsh-ai-browser）
@@ -112,6 +112,7 @@ ai-browser/
    ├─ m1.ts  m2.ts  m4.ts  m5.ts   功能专项（33/29/28/19）
    ├─ panel-smoke.ts       17 /ai-browser 路由
    ├─ client-smoke.ts      14 客户端模块（假 __ModuleLoader__）
+   ├─ client-conn.ts       25 连接层（错误文案非空/401/自动重连/node24 WebSocket 差异）
    └─ lib-smoke.ts          8 打包产物 lib/index.js（bun + DSH node 24 两种宿主）
 ```
 
@@ -145,7 +146,7 @@ bun run build:plugin
 | `kernel/*` | `tests/smoke.ts`（启动）+ `tests/m4.ts`（崩溃恢复）+ `tests/lib-smoke.ts`（DSH node 宿主） |
 | `plugin/src/index.ts` | `tests/plugin-smoke.ts` + `tests/panel-smoke.ts` + `tests/lib-smoke.ts`（**重建后用 lib**） |
 | `plugin/client/client.js` | `tests/client-smoke.ts` |
-| `client/src/index.ts` | 全部（daemon 拉起）+ `tests/lib-smoke.ts` |
+| `client/src/index.ts` | 全部（daemon 拉起）+ `tests/client-conn.ts`（连接失败文案 / 401 / 换 token 自动重连）+ `tests/lib-smoke.ts` |
 
 ### 4.3 构建产物（**最容易踩的坑**）
 
@@ -177,6 +178,7 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 - `Failed to create a ProcessSingleton`：旧 chrome 还在跑占用 profile 目录。`taskkill /F /IM chrome.exe`（或重启机），清 `%AIB_HOME%/tmp`。
 - `daemon.error.json` 存在：里面就是启动失败的 `{code, message}`；修好后删掉它。
 - 端口/会话问题：`.data/daemon.json` 里 pid 不在 → 删 `daemon.json` 重来。
+- `无法连接 daemon（<port>, pid <pid>）：<原因>；...`：看括号里的 port/pid 和原因。`token 被 daemon 拒绝（401）` 或 `连接被异常关闭（close 1006…）` 说明 daemon 换了 token/端口或刚死；再调一次任意工具（或 `connect()`）会自动重读 `daemon.json` 重连/拉起。该错误一定带原因，不会再有「冒号后为空」的旧式文案。
 
 ---
 
@@ -247,6 +249,9 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 8. **`shell.overlay` 浮层** fixed 在右下角会挡住输入框——已移除，不要加回来。
 9. **测试要起 daemon**：`tests/*.ts` 大多直接 `connect()`（`ensureDaemon` 不在线会自己拉）。手工跑 `bun run daemon` 更稳定（先起）。测完 `bun run packages/cli/src/main.ts daemon stop`。
 10. **测试夹具的本地端口**：`tests/fixtures/server.ts` 用 0 端口（随机）返回 `{port,url}`；别硬编码。
+11. **「无法连接 daemon：」冒号后为空**：Electron / Node 24 的原生 WebSocket 握手失败（401 / 端口无人监听）时 `error` 事件的 `e.message === ""`、`e.error` 是个无 code/cause 的 TypeError，真正信息只有随后的 `close 1006`。旧代码 `e?.message ?? e` 就是空串；现在 `RpcClient` 取 `e.message → e.error.message → error.code → cause`，取不到就等 `close` 用 close code 兑底，错误文本形如 `无法连接 daemon（<port>, pid <pid>）：<原因>；<提示>`，并带 `data.port/pid/reason/authFailed`（回归：`tests/client-conn.ts`）。
+12. **旧连接永远不重连**：插件曾把第一次 `connect()` 的 `RpcClient` 永久缓存；daemon 重启换 port/token 后永远卡在旧连接。现在用 `DaemonLink.get()`：每次先校验 `alive` + `/health` 的 `pid` 与缓存的 `info.pid` 一致，不一致就重新 `ensureDaemon()`（必要时拉起新 daemon）并新建连接（最多两轮，容忍刚重启时的短暂 401）。
+13. **Windows 上冒黑窗口（cmd）**：`chrome-headless-shell.exe` 是 console 子系统程序，而 Playwright 的 `launchServer` 内部 spawn 没传 `windowsHide`，所以会弹一个标题为 chrome-headless-shell 路径的黑窗。现在 Windows 上改为自己 `spawn(..., { windowsHide: true })`（带 `--remote-debugging-port=0`、`--no-sandbox`、`--no-startup-window`，并先 `mkdir` user-data-dir），解析 `DevTools listening on ws://…` 后 `chromium.connectOverCDP(ws)` 连上；其他平台仍用 `launchServer`（`packages/daemon/src/kernel/kernel.ts`）。
 
 ---
 
@@ -264,6 +269,7 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 | `AIB_DAEMON_ENTRY` | 显式 daemon 入口 | 自动 |
 | `AIB_PLAYWRIGHT_DIR` | 含 `node_modules/playwright-core` 的目录 | 候选列表 |
 | `AIB_SESSION` | CLI 用 sessionId | `cli` |
+| `AIB_IDLE_MS` | daemon 空闲多少毫秒后自动退出（0=永不退出）；退出后下次调用自动拉起 | `0` |
 | `DSH_HOME` | DSH 数据目录（用于找 DSH node / 内核候选） | `~/.dsh` |
 
 ---
@@ -391,32 +397,48 @@ bun run tests/fixtures/server.ts 18400        # http://127.0.0.1:18400/s1 /form 
 
 ---
 
-## 17. 工具面（实现为 16 个工具）
+## 17. 工具面（实现为 32 个工具）
 
 | 工具 | 作用 |
 | --- | --- |
 | `browser_open` | 打开 URL（http/https），返回紧凑快照；`new_tab`、`wait_until: load\|domcontentloaded\|network` |
-| `browser_snapshot` | 重新观察：`detail: outline\|full\|focus`、`within: @eN`、`cursor`、`budget`、`tab` |
-| `browser_act` | 批量动作 + diff + 新快照：click/dblclick/rightClick/fill/type/select/check/uncheck/hover/press/scroll/scrollTo/drag/upload/back/forward/reload |
-| `browser_read` | 提取正文：`mode: text\|links\|articles`、`ref` |
+| `browser_snapshot` | 重新观察：`detail: outline\|full\|focus`、`within: @eN`、`cursor`、`budget`、`delta:true`（只输出差异）、`ax:true`（可访问性树）、`tab` |
+| `browser_act` | 批量动作 + diff + 新快照；每步可带 `wait_for{selector?,text?,url?,js?,ms?}`、`verify_after{url?,text?,selector?,target?,visible?,checked?,value?,count?,no_console_errors?,no_failed_requests?,timeout_ms?}`（必须满足；失败 `ASSERT_FAILED` + 证据包）、`timeout_ms`、`optional`；`type` 可带 `delay_ms`（逐字输入）。可交互步骤用 `ref`（@eN）或 **`target` 语义定位器** `{role?,name?,label?,text?,placeholder?,testid?,selector?,nth?}`（动作时现算，抗重渲染；多命中 `AMBIGUOUS` 带候选）。动作：click/dblclick/rightClick/fill/type/select（value 或 label 归一化）/check/uncheck/hover/press/scroll/scrollTo/drag/clickAt/moveTo/upload/back/forward/reload |
+| `browser_read` | 提取正文：`mode: text\|links\|articles\|tables`、`ref`、`budget` |
 | `browser_find` | 语义搜索元素 → `@eN` 引用；支持多关键词（空格分隔，全部命中）与 `/正则/` |
-| `browser_shot` | 截图到文件；`annotate` 叠加 `@eN` 标签；`ref`/`full_page` |
-| `browser_wait` | `for: load\|idle\|network\|text\|ref\|gone` |
-| `browser_tabs` | `op: list\|new\|close\|switch` |
-| `browser_net` | `op: list\|block\|unblock\|clear`（Fetch 拦截） |
+| `browser_shot` | 截图到文件；`annotate` 叠加 `@eN` 标签；`ref`/`full_page`/`clip`/`grid`/`zoom`/`quality` |
+| `browser_wait` | `for: load\|idle\|network\|text\|ref\|gone\|selector\|url\|response\|js` |
+| `browser_inspect` | 检查元素：role/name/属性/矩形/可见性/checked/focused/推荐选择器/上下文；`ref=@eN` 或 `selector` |
+| `browser_assert` | 断言页面状态（`url`/`text`/`selector\|ref\|target`+`visible/checked/value/count`/`no_console_errors`/`no_failed_requests`），返回 `{ok, checks, message}`，不抛错；失败自动生成**证据包**（截图 + `<data>/reports/<ts>-fail.md/.json`），`include_report:false` 可关 |
+| `browser_forms` | 表单语义层：`op: list`（字段 label/type/required/value/options/invalid/error + 信号 loginWall/otp/captcha/cookieBanner + `@eN`）/`validate`（invalid[]+formErrors[]）/`fill{values}`（按 label/name 归一化匹配；不提交，提交用 browser_act） |
+| `browser_extract` | 结构化抽取：`op: jsonld\|meta\|feeds\|tables\|table{index}\|fields{fields,within}` + `save`/`format: json\|csv` → `<data>/exports/`（文件名净化，≤ 2MB） |
+| `browser_console` | DevTools Console：结构化控制台/未捕获异常（level/text/stack/loc），`since` 游标、`level` 过滤、`clear` |
+| `browser_dom` | DevTools Elements：`op: html\|styles\|rules\|outline`（outerHTML / computed style+盒模型 / 匹配规则 / 子元素树），`ref` 或 `selector` |
+| `browser_storage` | DevTools Application：`op: cookies\|local\|session\|set\|delete\|clear`；写操作过确认闸门（`rule=storage-write`） |
+| `browser_perf` | DevTools Performance：`op: metrics\|navigation\|resources`（JSHeapUsedSize/Nodes/LayoutCount… / 加载时间 / 最慢资源） |
+| `browser_env` | 环境模拟：`viewport`、`user_agent`、`locale`、`timezone`、`color_scheme`、`offline`、`throttle`、`http_auth`/`clear_http_auth`（无参→读当前环境） |
+| `browser_pdf` | 导出 PDF（`Page.printToPDF`）：`format`、`landscape`、`print_background`、`scale` → `<data>/shots/pdf-*.pdf` |
+| `browser_tabs` | `op: list\|new\|close\|switch`；对已关闭标签操作 → `TAB_CLOSED` |
+| `browser_net` | Network：`op: list\|detail{id,with_body}\|block\|unblock\|clear\|mock{pattern,status,headers,body,delay_ms}\|unmock\|mock-clear\|rewrite{pattern,url}\|rewrite-clear` |
 | `browser_events` | 事件日志增量（`since`、`kinds`） |
+| `browser_trace` | 操作审计 trace 最近 N 条（`tail`） |
+| `browser_downloads` | 本会话下载记录（文件名/状态/路径/大小/URL） |
+| `browser_media` | 当前页面的媒体资源清单（audio/video/image）：合并网络观察与 DOM 扫描（含 `data-src` 等），给出 kind/url/mime/playing/current |
+| `browser_download` | 用**浏览器自己的会话**下载 URL（页面内 fetch，绕过 shell/curl 的 TLS/schannel 问题）→ 落盘 `<data>/downloads` |
 | `browser_eval` | 页面内执行 JS（确认闸门 `rule=eval`） |
 | `browser_pause` | 暂停/恢复（暂停时 act → `PAUSED`）；`resume:true` 可带 `note` 备注告诉 AI 用户做了什么 |
-| `browser_handoff` | 把浏览器交给用户接管并等待：暂停 + 面板横幅「AI 请求你接管」+ 等用户点「已完成，继续」（可填备注）→ 返回 `{resumed, note, elapsedMs}`。用于验证码/登录风控/扫码 |
+| `browser_handoff` | 把浏览器交给用户接管并等待：暂停 + 面板横幅 + 等用户点「已完成，继续」→ 返回 `{resumed, note, elapsedMs, checkpoint}` |
+| `browser_ask` | 在面板里向用户提一个问题（选项按钮 / 文本）：`{question, options?, multi?, allow_text?, timeout_ms?}` → `{answered, choice, choices, text, elapsedMs}`；超时 `answered:false` 不报错；不暂停会话；新提问顶掉旧提问 |
+| `browser_highlight` | 在面板画面上框出元素并滚到视口（`ref`/`target`/`selector`/`refs[]` + `label` + `ttl_ms`，默认 6s）；不改 DOM；不传目标则清空 |
 | `browser_confirm` | 回应敏感动作确认（`remember: allow\|deny`） |
 | `browser_policy` | 查看/改策略：allow/deny domains、confirm_sensitive、remembered_rules、confirm_timeout_ms |
-| `browser_session` | `op: status\|reset\|close` |
+| `browser_session` | `op: status\|reset\|close\|save\|restore\|forget` |
 
 ---
 
 ## 18. 协议层
 
-daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} → {id, result|error}`；无 id 为事件推送 `page.action` / `page.screencast` / `page.human` / `session.confirm` / `session.handoff` / `session.state`），token 在 `daemon.json` 里，`Authorization: Bearer`。方法在 `packages/daemon/src/main.ts` 的 `dispatch()`。新增：`page.input`（人类鼠标/键盘/滚轮/文本）、`page.nav`（goto/back/forward/reload）、`page.handoff`（暂停并等用户接管）、`session.resume` 支持 `note`、`session.consumeResumeNote`。错误码：`STALE_REF / NOT_FOUND / TIMEOUT / PAUSED / NEEDS_CONFIRMATION / BLOCKED_BY_POLICY / NEEDS_HUMAN / KERNEL_MISSING / CANCELLED / BAD_PARAMS / INTERNAL`。
+daemon 在 127.0.0.1 随机端口开 WebSocket JSON-RPC（`{id, method, params} → {id, result|error}`；无 id 为事件推送 `page.action` / `page.screencast` / `page.human` / `session.confirm` / `session.handoff` / `session.state`），token 在 `daemon.json` 里，`Authorization: Bearer`。方法在 `packages/daemon/src/main.ts` 的 `dispatch()`。新增：`page.input`（人类鼠标/键盘/滚轮/文本）、`page.nav`（goto/back/forward/reload）、`page.handoff`（暂停并等用户接管）、`session.resume` 支持 `note`、`session.consumeResumeNote`。v0.6 新增：`page.forms`、`page.extract`、`page.pickAt`；`page.assert` 新参数 `target/no_console_errors/no_failed_requests/include_report`；`page.act` 的 `steps[].target` 与 `steps[].verify_after`；`panel.state` 新增 `diag{...}`。v0.7 新增：`page.ask`（挂起提问）、`page.answer`（面板回答）、`page.highlight`（画面高亮）；`panel.state` 新增 `ask` 与 `spotlight`；推送事件 `session.ask`、`page.spotlight`。错误码：`STALE_REF / TAB_CLOSED / NOT_FOUND / AMBIGUOUS / ASSERT_FAILED / TIMEOUT / PAUSED / NEEDS_CONFIRMATION / BLOCKED_BY_POLICY / NEEDS_HUMAN / KERNEL_MISSING / CANCELLED / BAD_PARAMS / INTERNAL`。新增 RPC：`page.assert`、`page.console`、`page.pdf`、`page.dom`、`page.storage`、`page.perf`、`page.env`、`page.net`（detail/mock/rewrite）。
 
 ---
 
@@ -566,3 +588,17 @@ c135fd2 fix(client): 移除右下角浮层（遮挡输入框），只保留右�
 3. **等待 / 诊断 / 新动作**：`browser_wait` 新增 `for: selector|url|response|js`（url 支持子串 / `*` 通配 / `/正则/`）；点击前 `hitTest` 检查遮挡，被盖先滚动重试一次，仍失败 `BLOCKED_BY_POLICY` 且 `data.obscured`；`browser_act` 新增 `clickAt{x,y,button?}` / `moveTo{x,y}`；新工具 `browser_inspect({ref|selector})` 返回 role/name/rect/visible/disabled/selector/context 等。
 4. **截图增强**：`browser_shot` 新增 `clip{x,y,w,h}` / `grid`（10% 网格 + 刻度）/ `zoom{x,y,w,h,scale 1–4}` / `quality`（JPEG）；`AIB_INLINE_IMAGES=1` 时 `output.render` 附 image 块（默认不内联，未在真实宿主验证）。
 5. **trace / 工程化**：trace 覆盖 `page.input/nav/handoff/downloads/inspect` 与 session save/restore/forget，diff 摘要带 url/title/appeared；新工具 `browser_trace({tail})`；CLI 补 `resume/handoff/wait/find/downloads/sessions/session/input/nav/inspect/trace` 以及 shot/read 新参数；补齐 `tests/dsh-e2e.ts`（打包产物 + 真实 Node http prefix 路由 + `ctx.inject(['webServer'])`，31 项）、`tsc --noEmit` 类型检查、GitHub Actions CI。测试：11 套 255 项 + dsh-e2e 31 项 = **286 项**。
+
+### 25.8 v0.4.1 修复（连接层：「无法连接 daemon：」空消息 + daemon 重启后不重连）
+
+- **空错误文本**：Electron / Node 24 原生 WebSocket 握手失败时 `ErrorEvent.message === ""`、`error` 是无 code/cause 的 TypeError，真信息只在 `close 1006`。`RpcClient` 的 `describeWsError()` 按 `e.message → e.error.message → code → cause` 逐层取；都取不到则等 `close` 用 close code 兜底。错误现在形如 `无法连接 daemon（10781, pid 22332）：连接被异常关闭（close 1006，握手失败或 daemon 中途退出）；<恢复提示>`，带 `data.port/pid/reason/authFailed`。
+- **旧连接缓存**：新增 `DaemonLink`（`packages/client`）。插件 `clientFor()` 改用它：每次取用校验 WS 存活 + `/health` 的 `pid` 与缓存的 `info.pid` 一致，否则重新 `ensureDaemon()` 并新建连接（最多两轮，容忍 daemon 刚重启时的短暂 401）。daemon 重启换 port/token 后不再需要重启 DSH。
+- **回归测试**：`tests/client-conn.ts`（25 项，已接入 `bun run test`）：端口无人监听 / 401 的错误文案、`DaemonLink` 跨 daemon 重启自动重连、node24 加载打包 `lib/index.js` 对 401 假 daemon 的 `browser_open` 错误文本。
+
+### 25.9 v0.4.2 增量更新（借鉴 chrome-devtools-mcp / Tencent BrowserSkill / agent-browser 三篇文章）
+
+1. **daemon 空闲自动退出（`AIB_IDLE_MS`）**：借鉴 chrome-devtools-mcp CLI 的 daemon 生命期管理。`AIB_IDLE_MS>0` 时，daemon 在「无在途 RPC 且距最后一次活动超过阈值」后优雅 `shutdown`（清理 `daemon.json`、关内核）；下次任意工具调用由 `ensureDaemon()` 自动重新拉起（`DaemonLink` 健康检查 + 重连）。`/health` 与 `daemon.info` 增加 `idleMs` / `lastActivityAt`。默认 `0`（不退出），CI/常驻场景按需开启。
+2. **`TAB_CLOSED` 错误码**：借鉴 BrowserSkill 的协议层 `TAB_CLOSED` 事件。新增 `ErrorCodes.TAB_CLOSED`：① 对已关闭的 tab id 操作（`browser_snapshot/act/read/...` 带 `tab`）→ `TAB_CLOSED`，消息带该 tab 关闭前的 URL，数据带 `{tab,url,closedAt}`；② 会话里标签全被关掉后再操作 → `TAB_CLOSED`（从未打开过标签的会话仍报 `NOT_FOUND`）。`browser_tabs close` 会记住被关闭的 tab（最多 32 个）。插件层 `fmtAct` 给出「用 browser_tabs({op:"list"}) 看当前标签，或 browser_open 重新打开」的提示。
+3. **handoff 检查点（checkpoint）**：借鉴 BrowserSkill 的「断点续传」思路。`browser_handoff` 挂起前记录当前上下文：`{url,title,tab,fields(非密码输入框的已填值),recentHuman(最近人类动作摘要)}`；用户恢复后返回 `checkpoint`，并附 `after`（恢复时的 url/title/fields）与 `urlChanged`；插件输出 `接管断点：URL …；已填字段: 用户名=…；用户将其导航到 …`。只存内存，不写盘，不记密码字段。
+4. **`browser_snapshot({delta:true})`**：借鉴 agent-browser 的「`snapshot --delta` 只发结构变化」。首次（无上一次快照）输出全量；之后逐行 diff 只输出变化：`+` 新增、`-` 删除、`~` 替换；无变化返回 `（与上次快照相同，无变化）`；页面 URL 变了、detail 不同、within/cursor 或 budget 截止时自动退回全量。`SnapshotState` 新增 `lines`（渲染前的完整行，delta 对比用）与 `delta {kind,changes,removed,added}`；`session.snapshot` 返回 `delta` 字段，插件的 `fmtSnapshot` 在头部标 `delta`/`unchanged`。
+- **测试**：新增 `tests/v042.ts`（22 项，已接入 `bun run test`）：A 隔离 `AIB_HOME` + `AIB_IDLE_MS=1500` 起独立 daemon → 空闲退出 → 自动拉起；B `TAB_CLOSED`；C handoff checkpoint（含已填字段、无密码、RPC resume 触发）；D delta（unchanged / delta 行 / 不含未变行 / 换页退回全量）。全量 13 套 302 项 + `dsh-e2e` 31 项全绿。

@@ -90,6 +90,8 @@ window.__ModuleLoader__.load({
 .aib-pill.pause{color:#fde68a;border-color:#6b5310;background:#2e2609}
 .aib-pill.conf{color:#fecaca;border-color:#7f1d1d;background:#3b1212}
 .aib-pill.hand{color:#cfe0ff;border-color:#2b4a8f;background:#16264a}
+.aib-pill.ask{color:#d8c7ff;border-color:#5b3fa8;background:#2a1f4a}
+.aib-dot.ask{background:#a78bfa}
 .aib-tabs{display:flex;align-items:center;gap:4px;padding:6px 8px;background:var(--aib-bg2);border-bottom:1px solid var(--aib-line);overflow-x:auto;flex:none;scrollbar-width:thin}
 .aib-tab{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--aib-dim);cursor:pointer;font-size:11.5px;max-width:170px;flex:none}
 .aib-tab:hover{background:var(--aib-bg3);color:var(--aib-text)}
@@ -114,6 +116,17 @@ window.__ModuleLoader__.load({
 .aib-stage .ph{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;aspect-ratio:16/10;color:var(--aib-dim);font-size:12px;background:repeating-linear-gradient(-45deg,#0c0e14 0 10px,#10131b 10px 20px)}
 .aib-stage .badge{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:999px;font-size:10.5px;line-height:16px;background:rgba(0,0,0,.62);color:#fff;pointer-events:none;backdrop-filter:blur(4px)}
 .aib-stage .badge.human{background:rgba(91,140,255,.85)}
+.aib-spot{position:absolute;border:2px solid var(--aib-acc);border-radius:6px;pointer-events:none;box-shadow:0 0 0 3px rgba(91,140,255,.25),0 0 18px rgba(91,140,255,.45);animation:aibpulse 1.2s ease-in-out infinite}
+.aib-spot-l{position:absolute;transform:translateY(-100%);padding:1px 6px;border-radius:5px;background:var(--aib-acc);color:#fff;font-size:10.5px;line-height:15px;white-space:nowrap;pointer-events:none}
+@keyframes aibpulse{0%,100%{box-shadow:0 0 0 3px rgba(91,140,255,.25),0 0 12px rgba(91,140,255,.35)}50%{box-shadow:0 0 0 5px rgba(91,140,255,.4),0 0 22px rgba(91,140,255,.6)}}
+.aib-ask{margin:8px 10px 0;padding:9px 10px;border-radius:10px;border:1px solid #2b4a8f;background:linear-gradient(180deg,#18294f,#14203c);color:#e3ecff;flex:none}
+.aib-ask .q{font-weight:600;margin-bottom:6px;white-space:pre-wrap}
+.aib-ask .opts{display:flex;flex-wrap:wrap;gap:6px}
+.aib-ask .opt{height:26px;padding:0 10px;border-radius:999px;border:1px solid #2b4a8f;background:#0e1a33;color:#e3ecff;font-size:12px;cursor:pointer}
+.aib-ask .opt.on{background:var(--aib-acc);border-color:var(--aib-acc);color:#fff}
+.aib-ask textarea{width:100%;min-height:40px;margin-top:6px;resize:vertical;border-radius:7px;border:1px solid #2b4a8f;background:#0e1a33;color:#e3ecff;font:inherit;padding:5px 7px;outline:none}
+.aib-ask textarea:focus{border-color:var(--aib-acc)}
+.aib-ask .act{display:flex;gap:6px;margin-top:6px;align-items:center}
 .aib-stage .badge.paused{background:rgba(251,191,36,.9);color:#1f1600}
 .aib-spin{width:18px;height:18px;border-radius:50%;border:2px solid var(--aib-line2);border-top-color:var(--aib-acc);animation:aibspin .8s linear infinite}
 @keyframes aibspin{to{transform:rotate(360deg)}}
@@ -141,6 +154,18 @@ window.__ModuleLoader__.load({
 .aib-dl.done .s{color:#9df2c4}.aib-dl.failed .s{color:#fca5a5}
 .aib-chk{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;color:var(--aib-dim);cursor:pointer;user-select:none}
 .aib-toast{position:absolute;left:50%;transform:translateX(-50%);top:10px;padding:4px 10px;border-radius:999px;background:rgba(20,24,34,.92);color:var(--aib-text);border:1px solid var(--aib-line2);font-size:11.5px;pointer-events:none;z-index:5;animation:aibfade 1.6s ease forwards}
+.aib-stage.aib-pick{cursor:crosshair}
+.aib-pick-badge{background:rgba(91,140,255,.22);border-color:var(--aib-acc);color:var(--aib-text)}
+.aib-diag{position:relative;display:flex;gap:6px;align-items:center;padding:2px 10px;font-size:11px;color:var(--aib-dim);cursor:pointer;border-bottom:1px solid var(--aib-line)}
+.aib-diag-item{padding:0 6px;border-radius:999px;border:1px solid var(--aib-line2)}
+.aib-diag-item.err{color:#fca5a5;border-color:#7f1d1d}.aib-diag-item.warn{color:#fcd34d;border-color:#78350f}
+.aib-diag-pop{position:absolute;left:8px;right:8px;top:100%;z-index:6;background:var(--aib-bg2);border:1px solid var(--aib-line2);border-radius:8px;padding:6px 8px;max-height:160px;overflow:auto;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.aib-diag-row{padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--aib-dim)}
+.aib-diag-row.error,.aib-diag-row.exception{color:#fca5a5}
+.aib-tl-filter{display:flex;gap:4px;align-items:center;margin-bottom:4px;flex-wrap:wrap}
+.aib-tl-chip{height:20px;padding:0 7px;border-radius:999px;border:1px solid var(--aib-line);background:transparent;color:var(--aib-dim);font-size:10.5px;cursor:pointer}
+.aib-tl-chip.on{background:var(--aib-acc);border-color:var(--aib-acc);color:#fff}
+.aib-tl-q{flex:1;min-width:60px;height:20px;border-radius:6px;border:1px solid var(--aib-line);background:var(--aib-bg3);color:var(--aib-text);font:inherit;font-size:10.5px;padding:0 6px}
 @keyframes aibfade{0%{opacity:0}12%{opacity:1}80%{opacity:1}100%{opacity:0}}
 `
       const el = document.createElement('style')
@@ -316,6 +341,7 @@ window.__ModuleLoader__.load({
     function statusView(state) {
       if (!state || !state.exists) return { kind: 'off', dot: 'off', text: '未启动' }
       if (state.status === 'handoff' || state.handoff) return { kind: 'hand', dot: 'hand', text: '等你接管' }
+      if (state.ask) return { kind: 'ask', dot: 'ask', text: '等你回答' }
       if (state.paused) return { kind: 'pause', dot: 'pause', text: '已暂停' }
       if (state.pendingConfirms && state.pendingConfirms.length) return { kind: 'conf', dot: 'conf', text: '待确认' }
       const tabs = state.tabs || []
@@ -346,8 +372,8 @@ window.__ModuleLoader__.load({
 
     // ---- 舞台：画面 + 指针/键盘交互 → /ai-browser/input ----
     function Stage(props) {
-      // props: { frame, viewport, interactive, inputEnabled, postInput, paused, handoff }
-      const { frame, viewport, inputEnabled, postInput, handoff } = props
+      // props: { frame, viewport, interactive, inputEnabled, postInput, paused, handoff, pickMode, onPick, spotlight }
+      const { frame, viewport, inputEnabled, postInput, handoff, pickMode, onPick, spotlight } = props
       const stageRef = React.useRef(null)
       const taRef = React.useRef(null)
       const boxRef = React.useRef({ w: 0, h: 0 })
@@ -387,9 +413,21 @@ window.__ModuleLoader__.load({
           postInput([ev])
         }
         const onDown = (e) => {
+          if (pickMode) {
+            // 拾取模式：不把点击转发给页面，而是计算页面坐标并上抛
+            if (e.button !== 0) return
+            measure()
+            const p = toPage(e.clientX, e.clientY)
+            onPick && onPick(p.x, p.y)
+            e.preventDefault()
+            return
+          }
           if (!inputEnabled) return
           measure()
-          try { el.focus({ preventScroll: true }) } catch { /* ignore */ }
+          // 键盘输入靠隐藏的 textarea 承接（onKeyDown/onInput/IME）：点画面时把焦点给它
+          // （旧版把焦点给了带 tabIndex 的 stage div，textarea 永远拿不到焦点 → 字母/中文都打不进去）
+          const ta = taRef.current
+          try { if (ta) ta.focus({ preventScroll: true }); else el.focus({ preventScroll: true }) } catch { /* ignore */ }
           try { el.setPointerCapture(e.pointerId) } catch { /* ignore */ }
           dragging = true
           const p = toPage(e.clientX, e.clientY)
@@ -397,6 +435,7 @@ window.__ModuleLoader__.load({
           if (e.button === 0 || e.button === 2) e.preventDefault()
         }
         const onMove = (e) => {
+          if (pickMode) return
           if (!inputEnabled) return
           const now = Date.now()
           if (now - lastMove < 16 && !dragging) return
@@ -407,6 +446,7 @@ window.__ModuleLoader__.load({
           postInput([{ type: 'mouse', action: 'move', x: p.x, y: p.y, button: dragging ? (e.buttons & 2 ? 'right' : e.buttons & 4 ? 'middle' : 'left') : 'none', buttons: btnsDown(e), modifiers: modsOf(e) }])
         }
         const onUp = (e) => {
+          if (pickMode) { e.preventDefault(); return }
           if (!inputEnabled) return
           dragging = false
           try { el.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
@@ -439,7 +479,7 @@ window.__ModuleLoader__.load({
           el.removeEventListener('wheel', onWheel)
           el.removeEventListener('contextmenu', onCtx)
         }
-      }, [inputEnabled, postInput, viewport && viewport.width, viewport && viewport.height])
+      }, [inputEnabled, postInput, viewport && viewport.width, viewport && viewport.height, pickMode, onPick])
 
       const modsOf = (e) => {
         const m = []
@@ -501,22 +541,35 @@ window.__ModuleLoader__.load({
       }
       return h('div', {
         ref: stageRef,
-        className: 'aib-stage' + (inputEnabled ? ' interactive' : ''),
+        className: 'aib-stage' + (inputEnabled ? ' interactive' : '') + (pickMode ? ' aib-pick' : ''),
         tabIndex: inputEnabled ? 0 : -1,
         role: 'application',
-        'aria-label': 'AI 浏览器画面（点击/输入可直接操作页面）',
+        'aria-label': pickMode ? 'AI 浏览器画面（拾取模式：点击选择元素）' : 'AI 浏览器画面（点击/输入可直接操作页面）',
         onFocus: () => setFocused(true), onBlur: () => setFocused(false),
         onMouseDown: () => { measure() },
+        // 兜底：焦点在 stage 上（而不是 textarea）时，把 keydown 直接转给 textarea（例如 Tab 进入 stage 的情况）
+        onKeyDown: (e) => { const ta = taRef.current; if (ta && e.target !== ta) { ta.focus({ preventScroll: true }) } },
       },
         frame
           ? h('img', { src: frame.url, alt: 'browser', draggable: false })
           : h('div', { className: 'ph' }, h('div', { className: 'aib-spin' }), h('span', null, props.placeholder || '等待画面…')),
+        pickMode ? h('div', { className: 'badge aib-pick-badge' }, '拾取模式 · 点击页面选元素（Esc 退出）') : null,
+        // v0.7 browser_highlight：把元素框按 viewport → 画布百分比定位（与指针转发同一套映射）
+        ...((spotlight && spotlight.boxes) || []).map((b, i) => {
+          const vw = (viewport && viewport.width) || 1280, vh = (viewport && viewport.height) || 800
+          const r = b.rect || { x: 0, y: 0, w: 0, h: 0 }
+          const style = { left: (r.x / vw) * 100 + '%', top: (r.y / vh) * 100 + '%', width: (r.w / vw) * 100 + '%', height: (r.h / vh) * 100 + '%' }
+          const text = b.label || b.ref || (b.role ? b.role + (b.name ? ' "' + b.name + '"' : '') : b.selector) || ''
+          return h(React.Fragment, { key: i },
+            h('div', { className: 'aib-spot', style }, text ? h('span', { className: 'aib-spot-l' }, text) : null))
+        }),
         handoff ? h('div', { className: 'badge human' }, '等你接管 · 可直接操作') : null,
         props.paused && !handoff ? h('div', { className: 'badge paused' }, '已暂停 · 你可直接操作') : null,
         focused && inputEnabled ? h('div', { className: 'badge', style: { left: 'auto', right: 8 } }, '键盘已聚焦') : null,
         inputEnabled ? h('textarea', {
           ref: taRef, className: 'aib-sr', 'aria-label': '键盘输入', autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false,
           onKeyDown, onKeyUp, onInput, onCompositionStart: onCompStart, onCompositionEnd: onCompEnd, onPaste,
+          onFocus: () => setFocused(true), onBlur: () => setFocused(false),
         }) : null,
       )
     }
@@ -533,6 +586,15 @@ window.__ModuleLoader__.load({
       const [rememberConfirm, setRememberConfirm] = React.useState(false)
       const [toast, setToast] = React.useState('')
       const [now, setNow] = React.useState(Date.now())
+      const [pickMode, setPickMode] = React.useState(false)
+      // v0.7 browser_ask：当前待回答的问题 + 本地选择状态（按 requestId 重置）
+      const ask = (state && state.ask) || null
+      const [askPicked, setAskPicked] = React.useState([])
+      const [askText, setAskText] = React.useState('')
+      React.useEffect(() => { setAskPicked([]); setAskText('') }, [ask && ask.requestId])
+      const [tlFilter, setTlFilter] = React.useState('all')
+      const [tlQuery, setTlQuery] = React.useState('')
+      const [diagOpen, setDiagOpen] = React.useState(false)
       const showToast = (t) => { setToast(t); setTimeout(() => setToast(''), 1600) }
       const exists = !!(state && state.exists)
       const paused = !!(state && state.paused)
@@ -542,6 +604,40 @@ window.__ModuleLoader__.load({
       const handoff = state && state.handoff
       const confirms = (state && state.pendingConfirms) || []
       const timeline = (state && state.timeline) || []
+      const diag = (state && state.diag) || null
+      const tlView = timeline.filter((e) => {
+        if (tlFilter !== 'all') {
+          const k = e.kind || ''
+          if (tlFilter === 'action' && !(k === 'action' || k === 'human')) return false
+          if (tlFilter === 'console' && !(k === 'console' || k === 'exception')) return false
+          if (tlFilter === 'net' && k !== 'network') return false
+          if (tlFilter === 'human' && k !== 'human') return false
+        }
+        if (tlQuery && !String(e.text || '').toLowerCase().includes(tlQuery.toLowerCase())) return false
+        return true
+      })
+      const onPick = React.useCallback((x, y) => {
+        const target = (state && state.sessionId) || ''
+        postJson('/ai-browser/cmd', { sessionId: target, action: 'pick', tab: activeTab, x, y }).then((r) => {
+          if (r && r.found) {
+            const bits = []
+            if (r.ref) bits.push(r.ref)
+            bits.push(`${r.role || r.tag || ''} ${JSON.stringify(r.name || '')}`.trim())
+            if (r.selector) bits.push('css=' + r.selector)
+            const line = bits.join(' · ')
+            try { navigator.clipboard && navigator.clipboard.writeText(r.ref || r.selector || line) } catch { /* ignore */ }
+            showToast('已复制：' + line)
+          } else { showToast('没点到元素') }
+          setPickMode(false)
+        }).catch((e) => { setPickMode(false); showToast('拾取失败：' + String((e && e.message) || e)) })
+      }, [state && state.sessionId, activeTab])
+      // Esc 退出拾取模式
+      React.useEffect(() => {
+        if (!pickMode) return
+        const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); setPickMode(false) } }
+        window.addEventListener('keydown', onEsc)
+        return () => window.removeEventListener('keydown', onEsc)
+      }, [pickMode])
       const sv = statusView(state)
       const viewport = (state && state.viewport) || { width: 1280, height: 800 }
       const inputEnabled = exists && tabs.length > 0
@@ -593,6 +689,31 @@ window.__ModuleLoader__.load({
             title: paused ? '恢复：让 AI 继续操作（会取消等你接管）' : '暂停：AI 的动作会被拒绝，你可直接操作页面',
           }, h(Ic, { path: paused ? ICON.play : ICON.pause, size: 12 }), paused ? '恢复' : '暂停') : null,
         ),
+        // v0.7：AI 的提问卡片（browser_ask）
+        ask ? h('div', { className: 'aib-ask', role: 'dialog', 'aria-label': 'AI 的提问' },
+          h('div', { className: 'q' }, '❓ ', ask.question || '（无问题文本）'),
+          (ask.options || []).length ? h('div', { className: 'opts' },
+            ...(ask.options || []).map((o, i) => {
+              const on = askPicked.indexOf(o) >= 0
+              return h('button', { key: i, className: 'opt' + (on ? ' on' : ''), 'aria-pressed': on, onClick: () => {
+                if (ask.multi) setAskPicked((prev) => (prev.indexOf(o) >= 0 ? prev.filter((x) => x !== o) : [...prev, o]))
+                else { setAskPicked([o]); if (!ask.allow_text) cmd('answer', { requestId: ask.requestId, choice: o, choices: [o] }) }
+              } }, o)
+            })) : null,
+          ask.allow_text !== false ? h('textarea', { value: askText, onChange: (e) => setAskText(e.target.value), placeholder: '可选：补充说明 / 自由回答', 'aria-label': '回答补充' }) : null,
+          h('div', { className: 'act' },
+            h('button', { className: 'aib-btn primary', disabled: !askPicked.length && !askText.trim(), onClick: () => {
+              const txt = askText.trim()
+              const body = { requestId: ask.requestId }
+              if (ask.multi) { if (askPicked.length) body.choices = askPicked } else if (askPicked.length) body.choice = askPicked[0]
+              if (txt) body.text = txt
+              setAskPicked([]); setAskText('')
+              cmd('answer', body)
+            } }, '回答'),
+            h('button', { className: 'aib-btn ghost', onClick: () => { setAskPicked([]); setAskText(''); cmd('answer', { requestId: ask.requestId, choice: null, choices: [], text: '' }) } }, '跳过'),
+            ask.deadlineAt ? h('span', { style: { marginLeft: 'auto', color: 'var(--aib-dim)', fontSize: 11 } }, `超时 ${Math.max(0, Math.round((ask.deadlineAt - now) / 1000))}s`) : null,
+          ),
+        ) : null,
         // 接管横幅
         handoff ? h('div', { className: 'aib-hand', role: 'alert' },
           h('div', { style: { flex: 1, minWidth: 0 } },
@@ -643,7 +764,16 @@ window.__ModuleLoader__.load({
             h('form', { onSubmit: submitUrl, style: { flex: 1, minWidth: 0, display: 'flex' } },
               h('input', { className: 'aib-url', value: urlText, onChange: (e) => setUrlText(e.target.value), onFocus: () => setUrlFocused(true), onBlur: () => setUrlFocused(false), spellCheck: false, placeholder: '输入网址后回车导航', 'aria-label': '地址栏' })),
             h('button', { className: 'aib-btn icon ghost', title: '复制当前 URL', 'aria-label': '复制当前 URL', onClick: () => { const u = (activeTabInfo && activeTabInfo.url) || urlText; try { navigator.clipboard && navigator.clipboard.writeText(u) } catch { /* ignore */ } showToast('已复制 URL') } }, h(Ic, { path: ICON.copy, size: 13 })),
+            h('button', { className: 'aib-btn icon ghost' + (pickMode ? ' on' : ''), title: pickMode ? '退出拾取模式（Esc）' : '拾取元素：点击画面拿到 @eN / 选择器', 'aria-label': '拾取元素', 'aria-pressed': pickMode, onClick: () => setPickMode((v) => !v) }, h(Ic, { path: ICON.cursor, size: 13 })),
           ),
+          // U28：诊断徽标（console 错误 / 失败请求）
+          diag && (diag.consoleErrors > 0 || diag.failedRequests > 0) ? h('div', { className: 'aib-diag', role: 'button', 'aria-expanded': diagOpen, title: '自上次导航以来的诊断', onClick: () => setDiagOpen((v) => !v) },
+            diag.consoleErrors > 0 ? h('span', { className: 'aib-diag-item err' }, `JS 错误 ${diag.consoleErrors}`) : null,
+            diag.failedRequests > 0 ? h('span', { className: 'aib-diag-item warn' }, `请求失败 ${diag.failedRequests}`) : null,
+            diag.inflightRequests > 0 ? h('span', { className: 'aib-diag-item' }, `加载中 ${diag.inflightRequests}`) : null,
+            diagOpen && (diag.recentConsole || []).length ? h('div', { className: 'aib-diag-pop', onClick: (e) => e.stopPropagation() },
+              ...(diag.recentConsole || []).map((c, i) => h('div', { key: i, className: 'aib-diag-row ' + (c.level || '') }, `[${c.level}] ${String(c.text || '').slice(0, 160)}${c.loc ? ' (' + c.loc + ')' : ''}`))) : null,
+          ) : null,
           // 敏感确认（可勾选「记住」：同规则本会话不再询问）
           ...confirms.map((c) => h('div', { key: c.requestId, className: 'aib-confirm', role: 'alert' },
             h('div', null, '⚠ AI 请求执行敏感动作：' + c.summary),
@@ -654,7 +784,7 @@ window.__ModuleLoader__.load({
                 h('input', { type: 'checkbox', checked: rememberConfirm, onChange: (e) => setRememberConfirm(e.target.checked) }), `记住（${c.rule || '规则'}）`)))),
           // 舞台
           h('div', { className: 'aib-stage-wrap' },
-            h(Stage, { frame, viewport, inputEnabled, postInput, paused, handoff: !!handoff, placeholder: '等待画面…' }),
+            h(Stage, { frame, viewport, inputEnabled, postInput, paused, handoff: !!handoff, placeholder: '等待画面…', pickMode, onPick, spotlight: (state && state.spotlight) || null }),
           )
         ),
         // 底部抽屉：时间线 / 下载
@@ -675,10 +805,14 @@ window.__ModuleLoader__.load({
                     h('span', { className: 's' }, d.state === 'done' ? '已保存' : d.state === 'failed' ? '失败' : '下载中')))
                 : h('div', { style: { color: 'var(--aib-faint)' } }, '（本会话还没有下载）'))
               : h(React.Fragment, null,
-                ...timeline.slice(-30).reverse().map((e) => h('div', { key: e.seq, className: 'aib-tl ' + (e.kind || '') },
+                h('div', { className: 'aib-tl-filter' },
+                  ...['all', 'action', 'console', 'net', 'human'].map((k) => h('button', { key: k, className: 'aib-tl-chip' + (tlFilter === k ? ' on' : ''), onClick: () => setTlFilter(k) }, { all: '全部', action: '动作', console: '控制台', net: '网络', human: '人类' }[k])),
+                  h('input', { className: 'aib-tl-q', value: tlQuery, onChange: (e) => setTlQuery(e.target.value), placeholder: '筛选…', 'aria-label': '筛选时间线' }),
+                ),
+                ...tlView.slice(-30).reverse().map((e) => h('div', { key: e.seq, className: 'aib-tl ' + (e.kind || '') },
                   h('span', { className: 'seq' }, '#' + e.seq),
                   h('span', { className: 'txt' }, `${e.kind === 'human' ? '👤 ' : ''}${e.text}`))),
-                !timeline.length ? h('div', { style: { color: 'var(--aib-faint)' } }, '（暂无事件）') : null),
+                !tlView.length ? h('div', { style: { color: 'var(--aib-faint)' } }, tlQuery || tlFilter !== 'all' ? '（没有符合筛选的事件）' : '（暂无事件）') : null),
           ) : null,
         ) : null,
       )
@@ -698,7 +832,7 @@ window.__ModuleLoader__.load({
       // 标题芯片：状态点 + 「AI 浏览器」。panel 轮询始终进行（便宜），不拉帧。
       const { state } = useBrowserState({ sessionId: (slotProps && slotProps.sessionId) || undefined, visible: true })
       const sv = statusView(state)
-      const color = { run: '#3ddc84', conf: '#ff2d55', hand: '#5b8cff', pause: '#fbbf24' }[sv.kind] || '#6b7385'
+      const color = { run: '#3ddc84', conf: '#ff2d55', hand: '#5b8cff', pause: '#fbbf24', ask: '#a78bfa' }[sv.kind] || '#6b7385'
       const tip = state && state.exists ? `AI 浏览器：${sv.text}` : 'AI 浏览器'
       return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 }, title: tip },
         h('span', { style: { width: 7, height: 7, borderRadius: 4, background: color, display: 'inline-block', boxShadow: sv.kind === 'conf' ? '0 0 0 2px rgba(255,45,85,.35)' : 'none' } }),

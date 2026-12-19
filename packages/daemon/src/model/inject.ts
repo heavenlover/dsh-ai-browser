@@ -190,6 +190,193 @@ export const INJECT_FN = String.raw`(gen, stamp) => {
   return out;
 }`
 
+/**
+ * 语义定位器（U23）：在隔离世界里按 Locator 找元素，返回元素对象（objectId）或候选描述符。
+ * 与 INJECT_FN 共用同一份 roleOf / accName 口径（文本常量拼接注入）；不写 expando、不改代际号。
+ * 参数：loc（Locator）, gen（当前快照代际号，仅用于候选描述 stale 标记）
+ */
+export const LOCATE_FN = String.raw`(loc, gen) => {
+  const INTERACTIVE_ROLES = new Set(['button','link','textbox','searchbox','combobox','listbox','option','checkbox','radio','switch','slider','spinbutton','menuitem','menuitemcheckbox','menuitemradio','tab','treeitem','gridcell']);
+  const accName = (el) => {
+    const aria = el.getAttribute('aria-label');
+    if (aria && aria.trim()) return aria.trim().slice(0, 200);
+    const lb = el.getAttribute('aria-labelledby');
+    if (lb) {
+      const t = lb.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => (n.innerText || '').trim()).filter(Boolean).join(' ');
+      if (t) return t.slice(0, 200);
+    }
+    if (el.labels && el.labels.length) {
+      const t = [...el.labels].map(l => (l.innerText || '').trim()).filter(Boolean).join(' ');
+      if (t) return t.slice(0, 200);
+    }
+    if (el.tagName === 'INPUT' && ['button','submit','reset'].includes(el.type)) return (el.value || '').slice(0, 200);
+    const tag = el.tagName;
+    if (tag === 'A' || tag === 'BUTTON' || tag === 'SUMMARY') {
+      const t = (el.innerText || '').trim();
+      if (t) return t.split('\n')[0].slice(0, 200);
+      const img = el.querySelector && el.querySelector('img[alt]');
+      if (img && img.getAttribute('alt')) return img.getAttribute('alt').trim().slice(0, 200);
+      const tit = el.getAttribute('title');
+      if (tit) return tit.trim().slice(0, 200);
+      return '';
+    }
+    const ph = el.getAttribute('placeholder');
+    const tit = el.getAttribute('title');
+    if (el.children.length === 0) {
+      const t = (el.innerText || el.textContent || '').trim();
+      if (t && t.length <= 200) return t;
+    }
+    if (ph) return ph;
+    if (tit) return tit.trim().slice(0, 200);
+    const img = el.querySelector && el.querySelector('img[alt]');
+    if (img && img.getAttribute('alt')) return img.getAttribute('alt').trim().slice(0, 200);
+    const t = (el.innerText || '').trim();
+    return t ? t.split('\n')[0].slice(0, 200) : '';
+  };
+  const roleOf = (el) => {
+    const explicit = el.getAttribute('role');
+    if (explicit) return explicit.trim().toLowerCase();
+    const tag = el.tagName;
+    if (tag === 'A' && el.hasAttribute('href')) return 'link';
+    if (tag === 'BUTTON') return 'button';
+    if (tag === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      if (t === 'checkbox') return 'checkbox';
+      if (t === 'radio') return 'radio';
+      if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return 'button';
+      if (t === 'range') return 'slider';
+      if (t === 'number') return 'spinbutton';
+      if (t === 'search') return 'searchbox';
+      if (t === 'hidden') return 'hidden';
+      return 'textbox';
+    }
+    if (tag === 'TEXTAREA') return 'textbox';
+    if (tag === 'SELECT') return el.multiple ? 'listbox' : 'combobox';
+    if (tag === 'OPTION') return 'option';
+    if (/^H[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'IMG') return 'image';
+    if (tag === 'NAV') return 'navigation';
+    if (tag === 'MAIN') return 'main';
+    if (tag === 'HEADER') return 'banner';
+    if (tag === 'FOOTER') return 'contentinfo';
+    if (tag === 'ASIDE') return 'complementary';
+    if (tag === 'FORM') return 'form';
+    if (tag === 'TABLE') return 'table';
+    if (tag === 'TR') return 'row';
+    if (tag === 'TD' || tag === 'TH') return 'cell';
+    if (tag === 'DIALOG') return 'dialog';
+    if (tag === 'SUMMARY') return 'button';
+    if (tag === 'IFRAME') return 'iframe';
+    if (tag === 'P') return 'paragraph';
+    if (tag === 'LI') return 'listitem';
+    if (tag === 'BLOCKQUOTE') return 'blockquote';
+    if (tag === 'PRE' || tag === 'CODE') return 'code';
+    if (tag === 'FIGCAPTION' || tag === 'CAPTION') return 'caption';
+    if (tag === 'UL' || tag === 'OL') return 'list';
+    if (tag === 'DL') return 'list';
+    if (tag === 'DT') return 'term';
+    if (tag === 'DD') return 'definition';
+    if (['SPAN','STRONG','B','EM','I','SMALL','MARK','TIME','ABBR','CITE','Q','SUB','SUP','KBD','SAMP','VAR','U','S','INS','DEL','BDI','BDO'].includes(tag)) return 'text';
+    return 'generic';
+  };
+  // —— 定位器（target）：动作时现算，不写 expando、不改快照代际号 ——
+  const isVisible = (el) => {
+    if (!el || el.nodeType !== 1) return false
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  }
+  const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
+  const normL = (s) => norm(s).toLowerCase()
+  const labelOf = (el) => {
+    let t = ''
+    if (el.labels && el.labels.length) t = [...el.labels].map(l => (l.innerText || l.textContent || '')).join(' ')
+    if (!t) {
+      const lb = el.getAttribute && el.getAttribute('aria-labelledby')
+      if (lb) t = lb.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean).map(n => (n.innerText || '').trim()).filter(Boolean).join(' ')
+    }
+    if (!t && el.getAttribute) t = el.getAttribute('aria-label') || ''
+    return norm(t).replace(/[:：]\s*$/, '')
+  }
+  const matchText = (pat, actual) => {
+    if (pat === undefined || pat === null || pat === '') return true
+    const p = String(pat)
+    const a = norm(actual)
+    const re = p.match(/^\/(.+)\/([a-z]*)$/)
+    if (re) { try { return new RegExp(re[1], re[2].includes('i') ? re[2] : re[2] + 'i').test(a) } catch { return false } }
+    if (p.length > 2 && p.startsWith('=') && p.endsWith('=')) return a.toLowerCase() === p.slice(1, -1).trim().toLowerCase()
+    if (p.length > 1 && p.startsWith('=')) return a.toLowerCase() === p.slice(1).trim().toLowerCase()
+    return a.toLowerCase().includes(p.toLowerCase())
+  }
+  const tagTestId = (el) => el.getAttribute ? (el.getAttribute('data-testid') || el.getAttribute('data-test-id') || el.getAttribute('data-cy') || el.getAttribute('data-qa') || '') : ''
+  const desc = (el) => {
+    const r = el.getBoundingClientRect()
+    return { role: roleOf(el), name: accName(el), tag: String(el.tagName || '').toLowerCase(), rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }, stale: el.__aibg !== gen }
+  }
+  if (loc.selector) {
+    let els = []
+    try { els = Array.from(document.querySelectorAll(loc.selector)) } catch (e) { return { errors: 'BAD_SELECTOR' } }
+    els = els.filter(isVisible)
+    const n = loc.nth === undefined || loc.nth === null ? els.length : 1
+    if (els.length === 0) return { matches: [] }
+    if (loc.nth !== undefined && loc.nth !== null) {
+      const el = els[Number(loc.nth)]
+      if (!el) return { matches: els.slice(0, 8).map(desc) }
+    } else if (els.length > 1) return { matches: els.slice(0, 8).map(desc) }
+    for (const el of els) {
+      if (loc.role && roleOf(el) !== String(loc.role).toLowerCase()) continue
+      if (loc.name && !matchText(loc.name, accName(el))) continue
+      if (loc.label && !matchText(loc.label, labelOf(el))) continue
+      if (loc.text && !matchText(loc.text, el.innerText || el.textContent || '')) continue
+      if (loc.placeholder && !matchText(loc.placeholder, el.getAttribute('placeholder') || '')) continue
+      if (loc.testid && tagTestId(el) !== String(loc.testid)) continue
+      if (loc.nth === undefined || loc.nth === null) return { el }
+      return { el }
+    }
+    return { matches: els.slice(0, 8).map(desc) }
+  }
+  const all = []
+  const visit = (root) => {
+    if (!root || all.length >= 6000) return
+    if (root.nodeType === 1) {
+      const tag = root.tagName
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'HEAD') return
+      all.push(root)
+    }
+    const kids = root.shadowRoot && root.shadowRoot.children ? root.shadowRoot.children : root.children
+    if (kids) for (const c of kids) visit(c)
+  }
+  visit(document.documentElement)
+  const hits = []
+  for (const el of all) {
+    if (loc.role && roleOf(el) !== String(loc.role).toLowerCase()) continue
+    if (loc.testid && tagTestId(el) !== String(loc.testid)) continue
+    if (loc.placeholder && !matchText(loc.placeholder, el.getAttribute('placeholder') || '')) continue
+    if (loc.label && !matchText(loc.label, labelOf(el))) continue
+    if (loc.name && !matchText(loc.name, accName(el))) continue
+    if (loc.text) {
+      const own = (el.innerText || el.textContent || '').trim()
+      if (!own || !matchText(loc.text, own)) continue
+      // 取最内层：若子元素也命中 text 则跳过本元素
+      let inner = false
+      for (const c of Array.from(el.children || [])) {
+        const ct = (c.innerText || c.textContent || '').trim()
+        if (ct && matchText(loc.text, ct)) { inner = true; break }
+      }
+      if (inner) continue
+    }
+    if (!isVisible(el)) continue
+    hits.push(el)
+  }
+  if (hits.length === 0) return { matches: [] }
+  if (hits.length === 1) return { el: hits[0] }
+  if (loc.nth !== undefined && loc.nth !== null) {
+    const el = hits[Number(loc.nth)]
+    return el ? { el } : { matches: hits.slice(0, 8).map(desc) }
+  }
+  return { matches: hits.slice(0, 8).map(desc), total: hits.length }
+}`
 /** 按 (idx, gen) 找回元素（含 shadow root 深遍历）。gen 是快照代际号：重渲染后的新元素没有旧的 gen → 判定旧 ref 失效。 */
 export const FIND_BY_INDEX_FN = String.raw`(idx, gen) => {
   const visit = (root) => {

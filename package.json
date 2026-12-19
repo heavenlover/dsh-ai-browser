@@ -13,7 +13,7 @@
     "test:m1": "bun run tests/m1.ts",
     "test:m2": "bun run tests/m2.ts",
     "test:panel": "bun run tests/panel-smoke.ts",
-    "test": "bun run tests/smoke.ts && bun run tests/plugin-smoke.ts && bun run tests/m1.ts && bun run tests/m2.ts && bun run tests/panel-smoke.ts && bun run tests/m4.ts && bun run tests/m5.ts && bun run tests/client-smoke.ts && bun run tests/lib-smoke.ts && bun run tests/v03.ts && bun run tests/v04.ts",
+    "test": "bun run tests/smoke.ts && bun run tests/plugin-smoke.ts && bun run tests/m1.ts && bun run tests/m2.ts && bun run tests/panel-smoke.ts && bun run tests/m4.ts && bun run tests/m5.ts && bun run tests/client-smoke.ts && bun run tests/lib-smoke.ts && bun run tests/client-conn.ts && bun run tests/v03.ts && bun run tests/v04.ts && bun run tests/v042.ts && bun run tests/v05-obs.ts && bun run tests/v05-act.ts && bun run tests/v05-net.ts && bun run tests/v05-env.ts && bun run tests/v05-media.ts && bun run tests/v06-forms.ts && bun run tests/v06-locator.ts && bun run tests/v06-extract.ts && bun run tests/v06-verify.ts && bun run tests/v07-collab.ts",
     "build:daemon": "bun build packages/daemon/src/main.ts --target=node --outfile=packages/daemon/dist/daemon.js",
     "build:plugin": "bun build packages/plugin/src/index.ts --target=node --format=esm --outfile=packages/plugin/lib/index.js && bun build packages/daemon/src/main.ts --target=node --outfile=packages/plugin/daemon/daemon.js",
     "install-kernel": "PLAYWRIGHT_BROWSERS_PATH=$PWD/.browsers ./node_modules/.bin/playwright-core install chromium-headless-shell",
@@ -23,8 +23,20 @@
     "test:lib": "bun run tests/lib-smoke.ts",
     "test:v03": "bun run tests/v03.ts",
     "test:v04": "bun run tests/v04.ts",
+    "test:v042": "bun run tests/v042.ts",
+    "test:v05obs": "bun run tests/v05-obs.ts",
+    "test:conn": "bun run tests/client-conn.ts",
     "test:e2e": "bun run tests/dsh-e2e.ts",
-    "typecheck": "bun node_modules/typescript/bin/tsc --noEmit"
+    "typecheck": "bun node_modules/typescript/bin/tsc --noEmit",
+    "test:v05act": "bun run tests/v05-act.ts",
+    "test:v05net": "bun run tests/v05-net.ts",
+    "test:v05env": "bun run tests/v05-env.ts",
+    "test:v05media": "bun run tests/v05-media.ts",
+    "test:v06forms": "bun run tests/v06-forms.ts",
+    "test:v06locator": "bun run tests/v06-locator.ts",
+    "test:v06extract": "bun run tests/v06-extract.ts",
+    "test:v06verify": "bun run tests/v06-verify.ts",
+    "test:v07collab": "bun run tests/v07-collab.ts"
   },
   "dependencies": {
     "playwright-core": "1.66.0"

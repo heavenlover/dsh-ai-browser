@@ -111,6 +111,32 @@ async function main() {
     check('SidebarTitle 渲染返回 element', !!t && t.$$el === true, Object.keys(t ?? {}))
   } catch (e: any) { check('SidebarTitle 渲染不抛错', false, String(e?.message ?? e)) }
 
+  console.log('5) U28 面板源码：拾取模式 / diag 徽标 / 时间线筛选')
+  const src = readFileSync(join(import.meta.dir, '../packages/plugin/client/client.js'), 'utf8')
+  check('源码含 pick 动作调用（action: pick）', /action: 'pick'/.test(src))
+  check('源码含拾取模式状态与按钮（aria-label 拾取元素）', /aria-label': '拾取元素'/.test(src) && /pickMode/.test(src))
+  check('源码含十字光标类（aib-pick）', /aib-pick/.test(src) && /cursor:crosshair/.test(src))
+  check('源码含 diag 徽标（JS 错误 / 请求失败）', /aib-diag/.test(src) && /JS 错误/.test(src) && /请求失败/.test(src))
+  check('源码含时间线筛选（kinds chips + 搜索框）', /aib-tl-chip/.test(src) && /aib-tl-q/.test(src))
+  check('源码含 Esc 退出拾取模式', /Escape/.test(src) && /setPickMode\(false\)/.test(src))
+  check('拾取时复制 @eN/选择器到剪贴板', /navigator\.clipboard && navigator\.clipboard\.writeText\(r\.ref/.test(src))
+
+  console.log('7) 键盘输入：点画面聚焦隐藏 textarea（u0.x 回归）')
+  {
+    const src2 = readFileSync(join(import.meta.dir, '../packages/plugin/client/client.js'), 'utf8')
+    check('onDown 里把焦点给 textarea（ta.focus）', /if \(ta\) ta\.focus\(\{ preventScroll: true \}\)/.test(src2))
+    check('不再只把焦点给 stage div（el.focus 不再无条件）', !/try \{ el\.focus\(\{ preventScroll: true \}\) \} catch/.test(src2))
+    check('textarea 有 onFocus/onBlur 驱动「键盘已聚焦」徽标', /ref: taRef[\s\S]{0,400}onFocus: \(\) => setFocused\(true\)/.test(src2))
+    check('stage 上的 keydown 兵底转焦到 textarea', /onKeyDown: \(e\) => \{ const ta = taRef\.current; if \(ta && e\.target !== ta\)/.test(src2))
+  }
+
+  console.log('6) v0.7 人机协同源码：ask 卡片 / spotlight 高亮框')
+  check('源码含 ask 卡片（aib-ask）与 answer 动作', /aib-ask/.test(src) && /cmd\('answer',/.test(src))
+  check('ask 卡片支持多选 / 文本 / 跳过', /ask\.multi/.test(src) && /ask\.allow_text/.test(src) && /'跳过'/.test(src))
+  check('statusView 有 ask 状态（等你回答）', /等你回答/.test(src))
+  check('源码含 spotlight 高亮层（aib-spot + 脉冲动画）', /aib-spot/.test(src) && /aibpulse/.test(src) && /spotlight/.test(src))
+  check('高亮框按 viewport 百分比定位（与指针转发同一套映射）', /\.aib-spot\{position:absolute/.test(src) && /spotlight\.boxes/.test(src))
+
   console.log(`\n${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)
 }

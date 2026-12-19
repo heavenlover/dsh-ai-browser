@@ -58,7 +58,7 @@ async function main() {
     logger: { warn: (m: string) => console.log('  [warn]', m), info: () => {} },
   }
   mod.apply(ctx, { root: ROOT, home: HOME })
-  check('打包产物 apply：19 个 browser_* 工具', tools.size === 19, [...tools.keys()])
+  check('打包产物 apply：32 个 browser_* 工具', tools.size === 32, [...tools.keys()])
   check('打包产物含 v0.4 新工具 browser_inspect / browser_trace', tools.has('browser_inspect') && tools.has('browser_trace'))
   check('通过 ctx.inject(["webServer"]) 注册了 /ai-browser 路由', injected === 1 && route?.handler !== undefined && route?.path === '/ai-browser', { injected, path: route?.path })
   check('内嵌技能注册', skillRegs >= 1)

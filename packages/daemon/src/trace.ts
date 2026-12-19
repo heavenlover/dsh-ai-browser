@@ -43,6 +43,12 @@ export function redact(value: any, depth = 0): any {
   const out: Record<string, any> = {}
   for (const [k, v] of Object.entries(value)) {
     if (SECRET_KEY.test(k) && (typeof v === 'string' || typeof v === 'number')) out[k] = '••••'
+    // browser_forms 的 values（按 label 填的值，可能含密码）：对象/数组里的字符串一律只记长度，键名不区分语言
+    else if (k === 'values' && v && typeof v === 'object') {
+      const maskMap = (x: any): any => x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([kk, vv]) => [kk, typeof vv === 'string' ? '••••(' + vv.length + ')' : (Array.isArray(vv) ? vv.map(maskMap) : maskMap(vv))])) : (typeof x === 'string' ? '••••(' + x.length + ')' : x)
+      const maskArr = (x: any[]): any[] => x.map((it) => it && typeof it === 'object' ? Object.fromEntries(Object.entries(it).map(([kk, vv]) => [kk, (kk === 'label' || kk === 'name' || kk === 'ref' || kk === 'op') ? vv : (typeof vv === 'string' ? '••••(' + vv.length + ')' : vv)])) : maskMap(it))
+      out[k] = Array.isArray(v) ? maskArr(v) : maskMap(v)
+    }
     else out[k] = redact(v, depth + 1)
   }
   return out

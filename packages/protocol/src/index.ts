@@ -10,7 +10,10 @@ export const PROTOCOL_VERSION = 1
 /** 稳定错误码（模型和 UI 都按这个分支）。 */
 export const ErrorCodes = {
   STALE_REF: 'STALE_REF',
+  TAB_CLOSED: 'TAB_CLOSED',
   NOT_FOUND: 'NOT_FOUND',
+  AMBIGUOUS: 'AMBIGUOUS',
+  ASSERT_FAILED: 'ASSERT_FAILED',
   TIMEOUT: 'TIMEOUT',
   PAUSED: 'PAUSED',
   NEEDS_CONFIRMATION: 'NEEDS_CONFIRMATION',
@@ -102,17 +105,78 @@ export interface OpenResult {
   folded?: number
 }
 
-/** `browser_act` 的步骤类型。 */
-export type ActStep =
-  | { type: 'click'; ref: string; button?: 'left' | 'right' | 'middle' }
-  | { type: 'dblclick'; ref: string }
-  | { type: 'rightClick'; ref: string }
-  | { type: 'fill'; ref: string; text: string }
-  | { type: 'type'; ref: string; text: string; submit?: boolean }
-  | { type: 'select'; ref: string; value: string }
-  | { type: 'check' | 'uncheck'; ref: string }
-  | { type: 'hover'; ref: string }
-  | { type: 'press'; ref?: string; key: string }
+/** 步骤级等待条件（browser_act 每步的 wait_for）：满足即可继续；超时不算失败，只记 waitTimedOut。 */
+export interface StepWaitFor {
+  selector?: string
+  text?: string
+  url?: string
+  js?: string
+  /** 简单延时（毫秒）。 */
+  ms?: number
+}
+
+/** 语义定位器（browser_act step 的 target / browser_assert 的 target）：按含义定位元素，不依赖 @eN 代际号。 */
+export interface Locator {
+  /** 可访问性角色（与快照中的 role 同口径：button/link/textbox/checkbox/combobox/heading…）。 */
+  role?: string
+  /** 可访问名：字符串 = 归一化空白 + 大小写不敏感子串；"=精确" = 精确匹配；/正则/ = 正则。 */
+  name?: string
+  /** 表单字段标签：<label for> / 包裹 label / aria-label / aria-labelledby。 */
+  label?: string
+  /** 元素可见文本（取最内层可见命中）。 */
+  text?: string
+  /** placeholder 属性。 */
+  placeholder?: string
+  /** data-testid / data-test-id / data-cy / data-qa 的精确值。 */
+  testid?: string
+  /** CSS 选择器兑底。 */
+  selector?: string
+  /** 多个命中时的 0-based 下标；缺省要求唯一（不唯一报 AMBIGUOUS + 候选）。 */
+  nth?: number
+}
+
+/** 选中元素的定位方式：ref（@eN，当前快照）或 target（语义定位器，动作时现算）。 */
+export type StepTarget = { ref: string; target?: undefined } | { ref?: undefined; target: Locator }
+
+/** verify_after（browser_act 步骤）：必须满足的断言条件（不满足则 step ok:false + ASSERT_FAILED）。 */
+export interface StepVerify {
+  url?: string
+  text?: string
+  selector?: string
+  target?: Locator
+  visible?: boolean
+  checked?: boolean
+  value?: string
+  count?: number
+  no_console_errors?: boolean
+  no_failed_requests?: boolean
+  /** 轮询超时（默认 5000）；在超时内反复检查直到全部满足。 */
+  timeout_ms?: number
+}
+
+/** 所有步骤共有的可选字段。 */
+export interface StepCommon {
+  /** 该步成功后等条件满足（超时只记 waitTimedOut，不失败）。 */
+  wait_for?: StepWaitFor
+  /** 该步成功后必须满足的断言（不满足则失败 ASSERT_FAILED 并生成证据包）；与 wait_for 叠加时先 wait_for 再 verify_after。 */
+  verify_after?: StepVerify
+  /** 覆盖该步默认超时（毫秒）。 */
+  timeout_ms?: number
+  /** true：该步失败不中止后续步骤，也不让总 ok 变 false。 */
+  optional?: boolean
+}
+
+/** `browser_act` 的步骤类型。可交互单元素步骤可用 target（语义定位器）代替 ref。 */
+export type ActStep = StepCommon & (
+  | ({ type: 'click'; button?: 'left' | 'right' | 'middle' } & StepTarget)
+  | ({ type: 'dblclick' } & StepTarget)
+  | ({ type: 'rightClick' } & StepTarget)
+  | ({ type: 'fill'; text: string } & StepTarget)
+  | ({ type: 'type'; text: string; submit?: boolean; delay_ms?: number } & StepTarget)
+  | ({ type: 'select'; value: string } & StepTarget)
+  | ({ type: 'check' | 'uncheck' } & StepTarget)
+  | ({ type: 'hover' } & StepTarget)
+  | ({ type: 'press'; key: string; ref?: string; target?: Locator })
   | { type: 'scroll'; ref?: string; dy?: number; dx?: number }
   | { type: 'scrollTo'; ref?: string; y?: number; x?: number; text?: string }
   | { type: 'drag'; from: string; to: string; steps?: number }
@@ -120,6 +184,7 @@ export type ActStep =
   | { type: 'moveTo'; x: number; y: number }
   | { type: 'upload'; ref: string; paths: string[] }
   | { type: 'back' | 'forward' | 'reload' }
+)
 
 export interface ActParams {
   sessionId: string
@@ -141,6 +206,18 @@ export interface StepResult {
   rebound?: boolean
   /** 点击被瞬时遮挡时自动重试了一次。 */
   retried?: boolean
+  /** 该步 optional:true（失败不中止后续）。 */
+  optional?: boolean
+  /** wait_for 超时（不算失败）。 */
+  waitTimedOut?: boolean
+  /** wait_for 满足描述（如 "selector #x 已出现"）。 */
+  waitOk?: string
+  /** target 定位器命中时的描述 { role, name, tag, ref? }。 */
+  matched?: { role: string; name: string; tag: string; ref?: string }
+  /** verify_after 结果（assert 格式，不抛错）。 */
+  verify?: { ok: boolean; checks: Array<{ name: string; ok: boolean; expected: any; actual: any }>; message: string; report?: { path: string; md: string; screenshot?: string } }
+  /** 失败 evidence 报告路径（verify_after 失败 / 证据包）。 */
+  report?: { path: string; md: string; screenshot?: string }
   durationMs: number
 }
 
@@ -152,6 +229,37 @@ export interface ActDiff {
   disappeared?: string[]
   dialog?: { type: string; message: string; accepted: boolean }
   download?: { suggestedFilename: string; path: string }
+}
+
+/** browser_ask（v0.7）：在面板里向用户提一个问题（选项 / 文本），阻塞等待回答。 */
+export interface AskRequest {
+  requestId: string
+  question: string
+  options?: string[]
+  multi?: boolean
+  allow_text?: boolean
+  createdAt: number
+  deadlineAt?: number
+}
+
+/** browser_ask 的回答（超时/取消时 answered=false，不抛错）。 */
+export interface AskAnswer {
+  answered: boolean
+  choice?: string | null
+  choices?: string[]
+  text?: string
+  elapsedMs: number
+  timedOut?: boolean
+}
+
+/** browser_highlight：面板画面上的一块高亮区（视口 CSS 像素坐标，与 pickAt 同口径）。 */
+export interface SpotlightBox {
+  ref?: string
+  selector?: string
+  label?: string
+  role?: string
+  name?: string
+  rect: { x: number; y: number; w: number; h: number }
 }
 
 export interface ConfirmRequest {
@@ -196,6 +304,8 @@ export type PushEvent =
   | { event: 'session.confirm'; params: { sessionId: string; requestId: string; summary: string } }
   | { event: 'session.state'; params: { sessionId: string; paused: boolean } }
   | { event: 'session.handoff'; params: { sessionId: string; requestId: string; reason: string; note?: string; deadlineAt?: number } }
+  | { event: 'session.ask'; params: { sessionId: string; requestId: string; question: string; options?: string[]; multi?: boolean; allow_text?: boolean; deadlineAt?: number } }
+  | { event: 'page.spotlight'; params: { sessionId: string; tab: TabId; boxes: SpotlightBox[]; ts: number; ttlMs: number } }
   | { event: 'page.human'; params: { sessionId: string; tab: TabId; count: number; ts: number } }
   | { event: 'kernel.state'; params: { restarts: number; ts: number } }
 
