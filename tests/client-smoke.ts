@@ -121,6 +121,16 @@ async function main() {
   check('源码含 Esc 退出拾取模式', /Escape/.test(src) && /setPickMode\(false\)/.test(src))
   check('拾取时复制 @eN/选择器到剪贴板', /navigator\.clipboard && navigator\.clipboard\.writeText\(r\.ref/.test(src))
 
+  console.log('8) 终端风主题（v0.8）')
+  {
+    check('等宽字体 + 近黑背景', /ui-monospace/.test(src) && /--aib-bg:#0a0c0b/.test(src))
+    check('青绿主色 + 方角', /--aib-acc:#3fdc9a/.test(src) && /--aib-radius:2px/.test(src))
+    check('扫描线纹理', /repeating-linear-gradient\(0deg/.test(src))
+    check('顶栏 logo 带 > 提示符、地址栏 $ 提示符', src.includes(".aib-head .logo::before{content:'>'") && src.includes("className: 'ps'"))
+    check('状态胶囊 [ ] 包裹 + 大写', src.includes(".aib-pill::before{content:'['") && /text-transform:uppercase/.test(src))
+    check('不再有蓝色旧主题（#5b8cff / #0f1117）', !/#5b8cff/.test(src) && !/#0f1117/.test(src))
+  }
+
   console.log('7) 键盘输入：点画面聚焦隐藏 textarea（u0.x 回归）')
   {
     const src2 = readFileSync(join(import.meta.dir, '../packages/plugin/client/client.js'), 'utf8')

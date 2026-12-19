@@ -1,6 +1,6 @@
 # dsh-ai-browser · 给 DeepSeek Harness 的 AI 专用浏览器
 
-> **状态**：v0.7，32 个工具。v0.5：DevTools 面板视图（console/dom/storage/perf）、动作层可编排（wait_for/optional/delay_ms/assert）、网络可控性（detail/mock/rewrite）、环境模拟、可观测性（AX/PDF/console）、媒体（media/download）。v0.6：表单语义层（browser_forms）+ 语义定位器（browser_act 的 target）+ 结构化抽取（browser_extract）+ 验证闭环（no_console_errors/no_failed_requests/verify_after/证据包）+ 面板 DevTools-lite（diag 徽标 / 拾取器 / 时间线筛选）。v0.7：人机协同（browser_ask 向用户提问 + browser_highlight 画面高亮框）。
+> **状态**：v0.8，32 个工具；面板为终端风主题（近黑+等宽+青绿）。v0.5：DevTools 面板视图（console/dom/storage/perf）、动作层可编排（wait_for/optional/delay_ms/assert）、网络可控性（detail/mock/rewrite）、环境模拟、可观测性（AX/PDF/console）、媒体（media/download）。v0.6：表单语义层（browser_forms）+ 语义定位器（browser_act 的 target）+ 结构化抽取（browser_extract）+ 验证闭环（no_console_errors/no_failed_requests/verify_after/证据包）+ 面板 DevTools-lite（diag 徽标 / 拾取器 / 时间线筛选）。v0.7：人机协同（browser_ask 向用户提问 + browser_highlight 画面高亮框）。
 > 一个 **为 AI 而不是为人**设计界面的浏览器：内核用开源 Chromium（**不用 Edge，也不依赖系统 Chrome**），上层自研「页面理解层 + 动作层 + 协议层」，以 **DeepSeek Harness（DSH）插件 + 独立守护进程**的形式交付，让 Agent 用最少的 token、可验证、可审计地完成网页任务。
 >
 > **本文件结构**：第 0–8 节是「开发者上手」（怎么跑、怎么改、怎么测、怎么装、常见坑、环境变量）；第 9 节是设计文档索引；第 10–25 节是原始设计稿（总纲，接口细节可调，但「设计原则」和「安全模型」两条红线不要动），第 25 节是当前实现细节与测试矩阵。
